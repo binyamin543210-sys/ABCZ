@@ -1,4 +1,4 @@
-// BNAPP V3.5.2 – לוגיקה ראשית
+﻿// BNAPP V3.5.2 – לוגיקה ראשית
 // דורש:
 // - firebase-config.js (db)
 // - Chart.js (global Chart)
@@ -13,7 +13,7 @@ function isUpdatedNativeApk() {
 }
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue33").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue34").then((reg) => {
     try { reg.update(); } catch (e) {}
   }).catch(() => {});
 
@@ -3635,7 +3635,17 @@ function renderDayEvents(dateKey) {
       card.appendChild(actions);
     }
 
+    const tTo = Number(ev.travelToMinutes) || 0;
+    const tFrom = Number(ev.travelFromMinutes) || 0;
+    const mkTravel = (mins, cls, txt) => {
+      const d = document.createElement("div");
+      d.className = `travel-block ${cls}`;
+      d.textContent = `🚗 ${mins} דק׳ ${txt}`;
+      return d;
+    };
+    if (!isRoutineDef && tTo > 0) container.appendChild(mkTravel(tTo, "travel-before", ev.location ? `← ${ev.location}` : ""));
     container.appendChild(card);
+    if (!isRoutineDef && tFrom > 0) container.appendChild(mkTravel(tFrom, "travel-after", "חזור"));
   });
 }
 
@@ -3838,6 +3848,16 @@ function openEditModal({ dateKey, id, title, startTime, endTime, type, owner, go
       freeTxtInput.value = ev.recurringCustomText;
     }
   }
+
+  // 🚗 מיקום ונסיעה
+  try {
+    const existingEv = id && dk && state.cache.events[dk] ? state.cache.events[dk][id] : null;
+    window.BNTravel?.initForm(form, {
+      selfId: id || null,
+      ev: existingEv,
+      getDayEvents: () => state.cache.events?.[form.elements["date"].value] || null
+    });
+  } catch (e) { console.warn("travel init failed", e); }
 
   const updateCustomRecUI = () => {
     const isCustom = recSelect && recSelect.value === "custom";
@@ -4194,6 +4214,35 @@ async function handleEditFormSubmit(ev) {
     goalTitle: (data.goalTitle || "").trim() || null,
     urgency: data.urgency || "none"
   };
+
+  // 🚗 שדות נסיעה (צמודים לאירוע, ללא אירועים נפרדים)
+  let cancelPrevTravelId = null;
+  try {
+    const tf = window.BNTravel?.buildFields(
+      { ...data, startTime: data.startTime },
+      state.cache.events?.[eventObj.dateKey] || null,
+      form.dataset.editId || null
+    );
+    if (tf) {
+      cancelPrevTravelId = tf._cancelPrevId;
+      eventObj.location = tf.location;
+      eventObj.travelToMinutes = tf.travelToMinutes;
+      eventObj.travelFromMinutes = tf.travelFromMinutes;
+      eventObj.isRoundTrip = tf.isRoundTrip;
+    }
+  } catch (e) { console.warn("travel fields failed", e); }
+  if (cancelPrevTravelId && eventObj.dateKey && eventObj.dateKey !== "undated") {
+    // ביטול "חזור" באירוע הקודם כדי לא לספור פעמיים
+    try {
+      const pk = eventObj.dateKey;
+      const prev = state.cache.events?.[pk]?.[cancelPrevTravelId];
+      if (prev && (prev.travelFromMinutes || prev.isRoundTrip)) {
+        prev.travelFromMinutes = 0;
+        prev.isRoundTrip = false;
+        update(ref(db, `events/${pk}/${cancelPrevTravelId}`), { travelFromMinutes: 0, isRoundTrip: false }).catch(() => {});
+      }
+    } catch (e) { console.warn("cancel prev return failed", e); }
+  }
 
   if ((remMinRaw != null || reminderCustomTs) && "Notification" in window && Notification.permission === "default") {
     Notification.requestPermission().catch(() => {});
@@ -7424,6 +7473,7 @@ function computeStatsForDatesList(dates, user) {
   let sleepMinutes = 0;
   let prepMinutes = 0;
   let travelMinutes = 0;
+  let extraTravelMinutes = 0;
   let workMinutes = 0;
   let foodShowerMinutes = 0;
   let freeMinutes = 0;
@@ -7569,6 +7619,43 @@ function computeStatsForDatesList(dates, user) {
       }
     });
 
+    // 🚗 זמני נסיעה של אירועים (travelToMinutes/travelFromMinutes) -> קטגוריית "נסיעות"
+    // חפיפה עם אירוע שמצריך נוכחות פיזית (יש לו מיקום) לא נספרת; חפיפה עם אירוע לא-פיזי (שיחה וכד') נספרת במלואה.
+    try {
+      const travelEvents = [];
+      const physicalBusy = new Uint8Array(1440);
+      dayItems.forEach((ev) => {
+        if (!ev || !ev.startTime || isDefaultEvent(ev) || !isEventRelevantForUser(ev, user)) return;
+        if (ev.dateKey && ev.dateKey !== "undated" && shouldSuppressEventOnDate(ev, ev.dateKey)) return;
+        if (!(ev.completed || ev.completedAt)) return;
+        let d = getEffectiveDurationMinutes(ev);
+        if (d <= 0) d = 60;
+        const s = Math.max(0, Math.min(1439, timeToMinutes(ev.startTime)));
+        const e = Math.max(s + 1, Math.min(1440, s + d));
+        if (String(ev.location || ev.address || "").trim()) {
+          for (let m = s; m < e; m++) physicalBusy[m] = 1;
+        }
+        if ((Number(ev.travelToMinutes) || 0) + (Number(ev.travelFromMinutes) || 0) > 0) travelEvents.push({ ev, s, e });
+      });
+      const overwritable = new Set(["זמן פנוי", "נסיעות", "התארגנות", "עבודה", "אוכל ומקלחות", "אוכל ומקלחת", "שינה"]);
+      travelEvents.forEach(({ ev, s, e }) => {
+        const segs = [
+          [s - (Number(ev.travelToMinutes) || 0), s],
+          [e, e + (Number(ev.travelFromMinutes) || 0)]
+        ];
+        let counted = 0;
+        segs.forEach(([a, b]) => {
+          for (let m = Math.max(0, a); m < Math.min(1440, b); m++) {
+            if (physicalBusy[m]) continue;
+            if (overwritable.has(dayTimeline[m])) dayTimeline[m] = "נסיעות";
+            else extraTravelMinutes++;
+            counted++;
+          }
+        });
+        if (counted > 0) addBreakdownItem("נסיעות", { ...ev, title: `נסיעה: ${ev.title || ""}` }, counted, false);
+      });
+    } catch (err) { console.warn("travel stats failed", err); }
+
     // משימות/אירועים שבוצעו ללא שעת התחלה מקזזים מזמן פנוי (או משאר היום אם נגמר הזמן הפנוי)
     untimedCompleted.forEach(({ label, dur }) => {
       let remaining = dur;
@@ -7596,6 +7683,7 @@ function computeStatsForDatesList(dates, user) {
     }
   });
 
+  travelMinutes += extraTravelMinutes;
   const fromKey = dateKeyFromDate(dates[0]);
   const toKey = dateKeyFromDate(dates[dates.length - 1]);
 

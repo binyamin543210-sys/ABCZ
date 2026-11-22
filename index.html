@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue33" />
-  <link rel="stylesheet" href="theme.css?v=blue33" />
+  <link rel="stylesheet" href="styles.css?v=blue34" />
+  <link rel="stylesheet" href="theme.css?v=blue34" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -31,9 +31,10 @@
 
   
   <!-- Singers Profiles + App -->
-  <script defer src="singersProfiles.js?v=blue33"></script>
-  <script defer src="app.js?v=blue33"></script>
-  <script defer src="statsTopics.js?v=blue33"></script>
+  <script defer src="singersProfiles.js?v=blue34"></script>
+  <script defer src="travel.js?v=blue34"></script>
+  <script defer src="app.js?v=blue34"></script>
+  <script defer src="statsTopics.js?v=blue34"></script>
 </head>
 
 <body>
@@ -200,40 +201,41 @@
       </section>
 
       <section id="statsSection" class="screen">
-        <div class="segmented stats-view-switch" id="statsViewSwitch">
-          <button type="button" class="segmented-btn active" data-statsview="general">📊 כללי</button>
-          <button type="button" class="segmented-btn" data-statsview="topics">🏷️ לפי נושא</button>
+        <div id="statsTopBar" class="stats-topbar">
+          <div class="stv-views">
+            <button type="button" class="stv-btn" data-stv-view="general">📊 סקירה</button>
+            <button type="button" class="stv-btn" data-stv-view="topics">🏷️ לפי נושא</button>
+            <button type="button" class="stv-btn stv-goals" id="stvGoals" aria-label="מטרות">🎯</button>
+          </div>
+          <div class="stv-periods">
+            <button type="button" class="stv-btn" data-stv-period="day">יום</button>
+            <button type="button" class="stv-btn" data-stv-period="week">שבוע</button>
+            <button type="button" class="stv-btn" data-stv-period="month">חודש</button>
+            <button type="button" class="stv-btn" data-stv-period="year">שנה</button>
+            <button type="button" class="stv-btn" data-stv-period="custom">טווח</button>
+          </div>
+          <div class="stv-nav">
+            <button type="button" id="stvPrev" class="stv-btn stv-arrow" aria-label="הקודם">›</button>
+            <div id="stvRangeLabel" class="stv-range-label"></div>
+            <button type="button" id="stvNext" class="stv-btn stv-arrow" aria-label="הבא">‹</button>
+            <button type="button" id="stvCalToggle" class="stv-btn stv-mini hidden"></button>
+            <button type="button" id="stvToday" class="stv-btn stv-mini">היום</button>
+          </div>
+          <div id="stvTopicsBar" class="stv-filters hidden">
+            <div class="stv-group">
+              <button type="button" class="stv-btn" data-stv-owner="all">הכל</button>
+              <button type="button" class="stv-btn" data-stv-owner="mine">הלוח שלי</button>
+              <button type="button" class="stv-btn" data-stv-owner="shared">משותף</button>
+            </div>
+            <div class="stv-group">
+              <button type="button" class="stv-btn" data-stv-mode="topics">נושאים</button>
+              <button type="button" class="stv-btn" data-stv-mode="tasks">משימות</button>
+            </div>
+          </div>
+          <input id="stvSearch" type="search" class="stv-search hidden" placeholder="🔍 חיפוש משימה…" autocomplete="off" />
         </div>
 
         <div id="statsTopicsView" class="stats-topics-view">
-          <div class="segmented stv-periods">
-            <button type="button" class="segmented-btn" data-stv-period="day">יום</button>
-            <button type="button" class="segmented-btn" data-stv-period="week">שבוע</button>
-            <button type="button" class="segmented-btn" data-stv-period="month">חודש</button>
-            <button type="button" class="segmented-btn" data-stv-period="year">שנה</button>
-          </div>
-          <div class="stv-nav">
-            <button type="button" id="stvPrev" class="icon-btn" aria-label="הקודם">›</button>
-            <div id="stvRangeLabel" class="stv-range-label"></div>
-            <button type="button" id="stvNext" class="icon-btn" aria-label="הבא">‹</button>
-            <button type="button" id="stvToday" class="ghost-pill small">היום</button>
-          </div>
-          <div class="stv-filters">
-            <div class="owner-quick-filter">
-              <button type="button" data-stv-owner="all" class="owner-filter-btn">הכל</button>
-              <button type="button" data-stv-owner="mine" class="owner-filter-btn">הלוח שלי</button>
-              <button type="button" data-stv-owner="shared" class="owner-filter-btn">משותף 👥</button>
-            </div>
-            <div class="owner-quick-filter">
-              <button type="button" data-stv-mode="topics" class="owner-filter-btn">נושאים</button>
-              <button type="button" data-stv-mode="tasks" class="owner-filter-btn">משימות</button>
-            </div>
-            <div class="owner-quick-filter hidden" id="stvCalWrap">
-              <button type="button" data-stv-cal="greg" class="owner-filter-btn">לועזי</button>
-              <button type="button" data-stv-cal="heb" class="owner-filter-btn">עברי</button>
-            </div>
-          </div>
-          <input id="stvSearch" type="search" class="stv-search" placeholder="🔍 חיפוש נושא או משימה…" autocomplete="off" />
           <div id="stvSummary" class="stv-summary"></div>
           <div id="stvList" class="stv-list"></div>
         </div>
@@ -586,6 +588,47 @@
           </div>
         </div>
 
+        <div class="field travel-box" id="travelBox">
+          <div class="travel-head">
+            <span class="quick-wheel-lbl">🚗 מיקום ונסיעה</span>
+            <button type="button" id="travelClear" class="travel-x" title="ללא נסיעה">✕</button>
+          </div>
+          <div class="travel-dest-row">
+            <input name="address" placeholder="יעד: רחוב, עיר (אופציונלי)" autocomplete="off" />
+            <button type="button" id="travelSavePlace" class="ghost-pill small" title="שמור מיקום">💾</button>
+            <button id="btnOpenWaze" type="button" class="ghost-pill small">Waze</button>
+          </div>
+          <div class="travel-chips" id="travelPlaceChips"></div>
+          <div id="travelHomeBox" class="travel-home hidden">
+            <input id="travelHomeInput" placeholder="כתובת הבית (נשמרת פעם אחת)" />
+            <button type="button" id="travelHomeSave" class="ghost-pill small">שמור</button>
+          </div>
+          <div class="travel-preset-row" id="travelPresetRow">
+            <button type="button" class="ghost-pill small" data-tmin="15">15</button>
+            <button type="button" class="ghost-pill small" data-tmin="30">30</button>
+            <button type="button" class="ghost-pill small" data-tmin="45">45</button>
+            <button type="button" class="ghost-pill small" data-tmin="60">שעה</button>
+            <button type="button" class="ghost-pill small" data-tmin="90">1.5 ש׳</button>
+            <button type="button" class="ghost-pill small" data-tmin="120">2 ש׳</button>
+          </div>
+          <div class="travel-stepper">
+            <button type="button" id="travelMinus" class="travel-step-btn" aria-label="הפחת">−</button>
+            <div class="travel-num-wrap">
+              <input id="travelNum" type="number" inputmode="numeric" min="0" max="600" placeholder="0" />
+              <span class="travel-unit">דק׳</span>
+              <span id="travelNumLbl" class="travel-num-lbl">ללא</span>
+            </div>
+            <button type="button" id="travelPlus" class="travel-step-btn" aria-label="הוסף">+</button>
+          </div>
+          <div class="travel-round-row">
+            <span>↔️ הלוך-חזור</span>
+            <span id="travelRoundSw" class="travel-switch on" role="switch" aria-checked="true" tabindex="0"><i></i></span>
+          </div>
+          <div id="travelNote" class="task-meta hidden"></div>
+          <input type="hidden" name="travelToMinutes" />
+          <input type="hidden" name="isRoundTrip" value="1" />
+          <input type="hidden" name="travelAutoFrom" />
+        </div>
         <div class="field">
           <label>🔔 תזכורת</label>
           <div class="reminder-chips" id="editReminderPresets">
@@ -683,13 +726,7 @@
               <input name="reminderMinutes" id="editReminderMinutes" type="number" min="0" placeholder="למשל: 15" />
             </div>
 
-            <div class="field">
-              <label>כתובת (Waze)</label>
-              <input name="address" placeholder="רחוב, עיר" />
-              <div class="task-actions">
-                <button id="btnOpenWaze" type="button" class="ghost-pill small">פתח Waze</button>
-              </div>
-            </div>
+
           </div>
         </details>
 

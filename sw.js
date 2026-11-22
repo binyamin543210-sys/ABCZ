@@ -1,4 +1,4 @@
-importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
+﻿importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js");
 
 firebase.initializeApp({
@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-8-0-live';
+const CACHE_NAME = 'bnapp-v4-9-1-travel';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -50,6 +50,7 @@ self.addEventListener('fetch', (event) => {
     url.includes('index.html') ||
     url.includes('singersProfiles.js') ||
     url.includes('app.js') ||
+    url.includes('travel.js') ||
     url.includes('statsTopics.js') ||
     url.includes('styles.css') ||
     url.includes('theme.css') ||
