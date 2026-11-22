@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
   <meta charset="UTF-8" />
@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue32" />
-  <link rel="stylesheet" href="theme.css?v=blue32" />
+  <link rel="stylesheet" href="styles.css?v=blue33" />
+  <link rel="stylesheet" href="theme.css?v=blue33" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -31,8 +31,9 @@
 
   
   <!-- Singers Profiles + App -->
-  <script defer src="singersProfiles.js?v=blue32"></script>
-  <script defer src="app.js?v=blue32"></script>
+  <script defer src="singersProfiles.js?v=blue33"></script>
+  <script defer src="app.js?v=blue33"></script>
+  <script defer src="statsTopics.js?v=blue33"></script>
 </head>
 
 <body>
@@ -199,6 +200,44 @@
       </section>
 
       <section id="statsSection" class="screen">
+        <div class="segmented stats-view-switch" id="statsViewSwitch">
+          <button type="button" class="segmented-btn active" data-statsview="general">📊 כללי</button>
+          <button type="button" class="segmented-btn" data-statsview="topics">🏷️ לפי נושא</button>
+        </div>
+
+        <div id="statsTopicsView" class="stats-topics-view">
+          <div class="segmented stv-periods">
+            <button type="button" class="segmented-btn" data-stv-period="day">יום</button>
+            <button type="button" class="segmented-btn" data-stv-period="week">שבוע</button>
+            <button type="button" class="segmented-btn" data-stv-period="month">חודש</button>
+            <button type="button" class="segmented-btn" data-stv-period="year">שנה</button>
+          </div>
+          <div class="stv-nav">
+            <button type="button" id="stvPrev" class="icon-btn" aria-label="הקודם">›</button>
+            <div id="stvRangeLabel" class="stv-range-label"></div>
+            <button type="button" id="stvNext" class="icon-btn" aria-label="הבא">‹</button>
+            <button type="button" id="stvToday" class="ghost-pill small">היום</button>
+          </div>
+          <div class="stv-filters">
+            <div class="owner-quick-filter">
+              <button type="button" data-stv-owner="all" class="owner-filter-btn">הכל</button>
+              <button type="button" data-stv-owner="mine" class="owner-filter-btn">הלוח שלי</button>
+              <button type="button" data-stv-owner="shared" class="owner-filter-btn">משותף 👥</button>
+            </div>
+            <div class="owner-quick-filter">
+              <button type="button" data-stv-mode="topics" class="owner-filter-btn">נושאים</button>
+              <button type="button" data-stv-mode="tasks" class="owner-filter-btn">משימות</button>
+            </div>
+            <div class="owner-quick-filter hidden" id="stvCalWrap">
+              <button type="button" data-stv-cal="greg" class="owner-filter-btn">לועזי</button>
+              <button type="button" data-stv-cal="heb" class="owner-filter-btn">עברי</button>
+            </div>
+          </div>
+          <input id="stvSearch" type="search" class="stv-search" placeholder="🔍 חיפוש נושא או משימה…" autocomplete="off" />
+          <div id="stvSummary" class="stv-summary"></div>
+          <div id="stvList" class="stv-list"></div>
+        </div>
+
         <div class="section-header stats-top-bar">
           <div id="statsRangeSelector">
             <button type="button" class="segmented-btn active" data-range="day">יומי</button>
@@ -1060,6 +1099,17 @@
     <div id="statCategoryBreakdownList" class="list-container" style="max-height:320px; overflow-y:auto;"></div>
   </div>
 </div>
-  
+  <div id="statsTopicSheet" class="modal hidden">
+    <div class="modal-backdrop" data-close-stv-sheet></div>
+    <div class="modal-content stv-sheet">
+      <div class="modal-header">
+        <div class="modal-title" id="statsTopicSheetTitle">🏷️ פירוט</div>
+        <button type="button" class="icon-btn" data-close-stv-sheet>✕</button>
+      </div>
+      <div id="statsTopicSheetSub" class="task-meta" style="margin-bottom:8px;"></div>
+      <div id="statsTopicSheetBody" class="stv-sheet-body"></div>
+    </div>
+  </div>
+
 </body>
 </html>

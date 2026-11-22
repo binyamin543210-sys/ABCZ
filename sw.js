@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-7-0-live';
+const CACHE_NAME = 'bnapp-v4-8-0-live';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -50,6 +50,7 @@ self.addEventListener('fetch', (event) => {
     url.includes('index.html') ||
     url.includes('singersProfiles.js') ||
     url.includes('app.js') ||
+    url.includes('statsTopics.js') ||
     url.includes('styles.css') ||
     url.includes('theme.css') ||
     url.endsWith('/ABCZ/') ||

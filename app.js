@@ -13,7 +13,7 @@ function isUpdatedNativeApk() {
 }
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue32").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue33").then((reg) => {
     try { reg.update(); } catch (e) {}
   }).catch(() => {});
 
@@ -1110,8 +1110,12 @@ function addDaysToDate(date, n) {
 }
 
 // ===================================================
-// ניהול ימי חופש וימי מחלה (🏖️ חופש / 🤒 מחלה) לפי תאריך
+// ניהול ימי חופש וימי מחלה (🏖️ חופש / 🤒 מחלה) לפי תאריך ולפי בעלים
+// מבנה: settings/dayStatuses/{dateKey}/{binyamin|nana|shared} = {status, updatedAt}
+// תאימות לאחור: רשומה ישנה {status, updatedAt} (ללא בעלים) נחשבת של בנימין
 // ===================================================
+const DAY_STATUS_OWNER_NAMES = { binyamin: "בנימין", nana: "נוי", shared: "משותף" };
+
 function getSavedDayStatuses() {
   let local = {};
   try {
@@ -1124,31 +1128,89 @@ function getSavedDayStatuses() {
   };
 }
 
-function getDayStatus(dateOrKey) {
+// ממיר רשומה (חדשה או ישנה) למבנה אחיד {binyamin, nana, shared}
+function normalizeDayStatusEntry(entry) {
+  const out = {};
+  if (!entry) return out;
+  if (typeof entry === "string") {
+    if (entry === "vacation" || entry === "sick") out.binyamin = { status: entry };
+    return out;
+  }
+  if (typeof entry !== "object") return out;
+  if (entry.status === "vacation" || entry.status === "sick") {
+    // רשומה ישנה (ללא בעלים) = של בנימין
+    out.binyamin = { status: entry.status, updatedAt: entry.updatedAt || 0 };
+    return out;
+  }
+  ["binyamin", "nana", "shared"].forEach((o) => {
+    const v = entry[o];
+    const s = v && typeof v === "object" ? v.status : v;
+    if (s === "vacation" || s === "sick") {
+      out[o] = { status: s, updatedAt: (v && v.updatedAt) || 0 };
+    }
+  });
+  return out;
+}
+
+function _dayStatusKey(dateOrKey) {
   if (!dateOrKey || dateOrKey === "undated") return null;
-  const dk = dateOrKey instanceof Date ? dateKeyFromDate(dateOrKey) : String(dateOrKey).slice(0, 10);
-  const all = getSavedDayStatuses();
-  const entry = all[dk];
-  if (!entry) return null;
-  const val = typeof entry === "object" ? entry.status : entry;
-  if (val === "vacation" || val === "sick") return val;
-  return null;
+  return dateOrKey instanceof Date ? dateKeyFromDate(dateOrKey) : String(dateOrKey).slice(0, 10);
+}
+
+// סטטוס חופש/מחלה שרלוונטי למשתמש (האישי שלו, ואם אין – המשותף). משמש לביטול משימות/שגרה/סטטיסטיקה
+function getDayStatus(dateOrKey, viewer) {
+  const dk = _dayStatusKey(dateOrKey);
+  if (!dk) return null;
+  const who = viewer || state.currentUser || "binyamin";
+  const norm = normalizeDayStatusEntry(getSavedDayStatuses()[dk]);
+  if (who === "binyamin" || who === "nana") {
+    return norm[who]?.status || norm.shared?.status || null;
+  }
+  return norm.shared?.status || null;
+}
+
+// הבעלים שאליו יישמר סימון חדש לפי הציפ הפעיל והמשתמש הנוכחי
+function getDayStatusWriteOwner() {
+  const chip = state.ui?.calendarOwnerFilter || "all";
+  const cu = state.currentUser || "binyamin";
+  if (chip === "shared" || cu === "shared") return "shared";
+  return cu === "nana" ? "nana" : "binyamin";
+}
+
+// רשימת הסימונים להצגה לפי הציפ: משותף = רק משותף | רק שלי = שלי + משותף | הכל = כולם
+function getDayStatusDisplayList(dateOrKey) {
+  const dk = _dayStatusKey(dateOrKey);
+  if (!dk) return [];
+  const norm = normalizeDayStatusEntry(getSavedDayStatuses()[dk]);
+  const chip = state.ui?.calendarOwnerFilter || "all";
+  const cu = state.currentUser || "binyamin";
+  const mine = cu === "binyamin" || cu === "nana" ? cu : null;
+  const other = mine === "binyamin" ? "nana" : "binyamin";
+  let owners;
+  if (chip === "shared") owners = ["shared"];
+  else if (chip === "mine") owners = mine ? [mine, "shared"] : ["shared"];
+  else owners = mine ? [mine, "shared", other] : ["shared", "binyamin", "nana"];
+  return owners
+    .filter((o) => norm[o])
+    .map((o) => ({ owner: o, status: norm[o].status }));
 }
 
 async function setDayStatus(dateKey, statusType) {
   if (!dateKey || dateKey === "undated") return;
-  const current = getDayStatus(dateKey);
-  const nextStatus = current === statusType ? null : statusType;
+  const owner = getDayStatusWriteOwner();
   const all = getSavedDayStatuses();
+  const norm = normalizeDayStatusEntry(all[dateKey]);
+  const current = norm[owner]?.status || null;
+  const nextStatus = current === statusType ? null : statusType;
 
   if (nextStatus) {
-    all[dateKey] = {
-      status: nextStatus,
-      updatedAt: Date.now()
-    };
+    norm[owner] = { status: nextStatus, updatedAt: Date.now() };
   } else {
-    delete all[dateKey];
+    delete norm[owner];
   }
+
+  if (Object.keys(norm).length) all[dateKey] = norm;
+  else delete all[dateKey];
 
   state.settings.dayStatuses = all;
   try {
@@ -1168,21 +1230,30 @@ async function setDayStatus(dateKey, statusType) {
   try { updateStats(); } catch {}
   try { syncWidgetDataAndPreview(false); } catch {}
 
+  const ownerTxt = owner === "shared" ? "משותף" : DAY_STATUS_OWNER_NAMES[owner];
   if (nextStatus === "vacation") {
-    showToast("🏖️ היום הוגדר כיום חופש – משימות עבודה ו'לצאת' בוטלו להיום (נשארו אירועים מיוחדים ו'להניח')", 3800);
+    showToast(`🏖️ היום הוגדר כיום חופש (${ownerTxt}) – משימות עבודה ו'לצאת' בוטלו (נשארו אירועים מיוחדים ו'להניח')`, 3800);
   } else if (nextStatus === "sick") {
-    showToast("🤒 היום הוגדר כיום מחלה – רפואה שלמה! משימות עבודה ו'לצאת' בוטלו להיום", 3800);
+    showToast(`🤒 היום הוגדר כיום מחלה (${ownerTxt}) – רפואה שלמה! משימות עבודה ו'לצאת' בוטלו`, 3800);
   } else {
     showToast("📅 היום חזר למצב רגיל – סדר היום והמשימות הקבועות חזרו", 2800);
   }
 
   try {
-    await update(ref(db, "settings/dayStatuses"), {
-      [dateKey]: nextStatus ? all[dateKey] : null
-    });
+    // כתיבה של כל צומת היום (כולל המרת רשומה ישנה למבנה החדש)
+    await set(ref(db, `settings/dayStatuses/${dateKey}`), norm && Object.keys(norm).length ? norm : null);
   } catch (e) {
     console.warn("Failed saving dayStatus to Firebase", e);
   }
+}
+
+// שגרה יומית מותאמת למשתמש: ביום חופש/מחלה שרלוונטי אליו נשארת רק השינה
+function getDailyRoutineSpecsForUser(day, dk, user) {
+  const specs = getDailyRoutineSpecsForDay(day, dk);
+  if (dk && getDayStatus(dk, user)) {
+    return specs.filter((s) => s.key === "def_sleep");
+  }
+  return specs;
 }
 
 // סיווג מדויק של כל תאריך: יום שישי, שבת, ערב חג, חג (שכמו שבת), חול המועד, חופש או מחלה + צבע הרקע שלו
@@ -1220,7 +1291,8 @@ function getDaySacredClassification(dateOrKey) {
   const isSickDay = dayStatus === "sick";
 
   // לא עובדים בערב חג, בחג עצמו, ביום שישי, בשבת, ביום חופש וביום מחלה
-  const isNoWorkDay = Boolean(isFridayDay || isShabbatDay || isErevChag || isChag || isVacationDay || isSickDay);
+  // (חופש/מחלה אינם חלק מכאן – הם אישיים לכל משתמש ומטופלים בנפרד, כדי שלא יימחקו אירועי שגרה משותפים מה-DB)
+  const isNoWorkDay = Boolean(isFridayDay || isShabbatDay || isErevChag || isChag);
   // לא מניחים תפילין בשבת, בחג (יום טוב) ובחול המועד (ביום חופש/מחלה כן מניחים תפילין!)
   const isNoTefillinDay = Boolean(isShabbatDay || isChag || isCholHamoed);
 
@@ -1230,10 +1302,13 @@ function getDaySacredClassification(dateOrKey) {
   else if (isErevChag) bgClass = "day-bg-erev-chag";
   else if (isShabbatDay) bgClass = "day-bg-shabbat";
   else if (isFridayDay) bgClass = "day-bg-friday";
-  else if (isVacationDay) bgClass = "day-bg-vacation";
-  else if (isSickDay) bgClass = "day-bg-sick";
+  const displayStatuses = getDayStatusDisplayList(dk);
+  if (!bgClass && displayStatuses.length) {
+    bgClass = displayStatuses[0].status === "vacation" ? "day-bg-vacation" : "day-bg-sick";
+  }
 
   return {
+    displayStatuses,
     isFriday: isFridayDay,
     isShabbat: isShabbatDay,
     isErevChag,
@@ -2291,12 +2366,14 @@ const totalCells = Math.ceil((startDay + daysInMonth) / 7) * 7;
       cell.appendChild(holidayEl);
     }
 
-    if (dayCls.isVacationDay || dayCls.isSickDay) {
+    (dayCls.displayStatuses || []).forEach((st) => {
       const statusEl = document.createElement("div");
-      statusEl.className = "day-holiday " + (dayCls.isVacationDay ? "day-status-pill-vacation" : "day-status-pill-sick");
-      statusEl.textContent = dayCls.isVacationDay ? "🏖️ חופש" : "🤒 מחלה";
+      statusEl.className = "day-holiday " + (st.status === "vacation" ? "day-status-pill-vacation" : "day-status-pill-sick");
+      const isMine = st.owner === state.currentUser;
+      const ownerSuffix = isMine ? "" : ` (${DAY_STATUS_OWNER_NAMES[st.owner] || ""})`;
+      statusEl.textContent = (st.status === "vacation" ? "🏖️ חופש" : "🤒 מחלה") + ownerSuffix;
       cell.appendChild(statusEl);
-    }
+    });
 
     const pointsRow = document.createElement("div");
     pointsRow.className = "day-points";
@@ -3313,28 +3390,35 @@ function refreshDayModalStatusUI(date) {
   const cls = getDaySacredClassification(date);
   const hName = cls.holidayInfo?.name || "";
 
+  const dsList = cls.displayStatuses || [];
+  const writeOwner = getDayStatusWriteOwner();
+  const ownStatus = dsList.find((s) => s.owner === writeOwner)?.status || null;
+  const ownerLbl = DAY_STATUS_OWNER_NAMES[writeOwner] || "";
   const btnVac = el("btnDayStatusVacation");
   const btnSick = el("btnDayStatusSick");
   if (btnVac) {
-    btnVac.classList.toggle("active", cls.isVacationDay);
-    btnVac.textContent = cls.isVacationDay ? "🏖️ חופש ✓" : "🏖️ חופש";
+    btnVac.classList.toggle("active", ownStatus === "vacation");
+    btnVac.textContent = ownStatus === "vacation" ? "🏖️ חופש ✓" : "🏖️ חופש";
+    btnVac.title = `הגדר/בטל יום חופש (${ownerLbl})`;
     btnVac.onclick = () => setDayStatus(dateKey, "vacation");
   }
   if (btnSick) {
-    btnSick.classList.toggle("active", cls.isSickDay);
-    btnSick.textContent = cls.isSickDay ? "🤒 מחלה ✓" : "🤒 מחלה";
+    btnSick.classList.toggle("active", ownStatus === "sick");
+    btnSick.textContent = ownStatus === "sick" ? "🤒 מחלה ✓" : "🤒 מחלה";
+    btnSick.title = `הגדר/בטל יום מחלה (${ownerLbl})`;
     btnSick.onclick = () => setDayStatus(dateKey, "sick");
   }
 
   const badgeEl = el("dayModalHolidayBadge");
   if (badgeEl) {
     badgeEl.className = "day-modal-holiday-badge hidden";
-    if (cls.isVacationDay) {
-      badgeEl.textContent = `🏖️ יום חופש${hName ? " • " + hName : ""} • משימות עבודה ו"לצאת" מבוטלות (נשארו משימות מיוחדות ו"להניח")`;
-      badgeEl.className = "day-modal-holiday-badge badge-vacation";
-    } else if (cls.isSickDay) {
-      badgeEl.textContent = `🤒 יום מחלה${hName ? " • " + hName : ""} • משימות עבודה ו"לצאת" מבוטלות (נשארו משימות מיוחדות ו"להניח")`;
-      badgeEl.className = "day-modal-holiday-badge badge-sick";
+    const dsTxt = dsList
+      .map((s) => `${s.status === "vacation" ? "🏖️ חופש" : "🤒 מחלה"} (${DAY_STATUS_OWNER_NAMES[s.owner]})`)
+      .join(" • ");
+    if (dsList.length) {
+      const first = dsList[0].status;
+      badgeEl.textContent = `${dsTxt}${hName ? " • " + hName : ""} • משימות עבודה ו"לצאת" מבוטלות לבעלים (נשארו משימות מיוחדות ו"להניח")`;
+      badgeEl.className = "day-modal-holiday-badge " + (first === "vacation" ? "badge-vacation" : "badge-sick");
     } else if (cls.isChag) {
       badgeEl.textContent = `🍷 ${hName || "חג (יום טוב)"} • כמו שבת (ללא עבודה, ללא לצאת וללא להניח תפילין)`;
       badgeEl.className = "day-modal-holiday-badge badge-chag";
@@ -7392,7 +7476,7 @@ function computeStatsForDatesList(dates, user) {
       for (let m = 0; m < 420; m++) dayTimeline[m] = "שינה";
       addBreakdownItem("שינה", { _id: "def_sleep", title: "שינה", dateKey: dk, startTime: "00:00", endTime: "07:00", owner: "nana", type: "event" }, 420, true);
     } else {
-      const routineSpecs = getDailyRoutineSpecsForDay(day, dk);
+      const routineSpecs = getDailyRoutineSpecsForUser(day, dk, user);
       routineSpecs.forEach((spec) => {
         if (spec.owner === "binyamin" && user !== "binyamin") return;
         const sMin = Math.max(0, Math.min(1439, timeToMinutes(spec.startTime)));
@@ -7879,6 +7963,7 @@ function renderStatsInsightsBar(stats, categorized) {
 }
 
 function updateStats() {
+  try { window.BNStatsTopics?.onDataChanged?.(); } catch {} // סטטיסטיקת "לפי נושא" (statsTopics.js)
   const currentRange = state.statsRange || "day";
   const stats = computeStats({
     user: state.currentUser,
@@ -10414,7 +10499,7 @@ function getPlanningTimeline(date, user) {
   if (user === "nana" && day === 2) {
     fill(0, 420);
   } else {
-    getDailyRoutineSpecsForDay(day, dk).forEach((spec) => {
+    getDailyRoutineSpecsForUser(day, dk, user).forEach((spec) => {
       if (spec.owner === "binyamin" && user !== "binyamin") return;
       fill(timeToMinutes(spec.startTime), timeToMinutes(spec.endTime));
     });
