@@ -13,7 +13,7 @@ function isUpdatedNativeApk() {
 }
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue34").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue35").then((reg) => {
     try { reg.update(); } catch (e) {}
   }).catch(() => {});
 
@@ -3315,25 +3315,19 @@ function renderTasks(filter = "undated") {
     doneBtn.textContent = task.completed ? "↩ בטל בוצע" : "✔ בוצע";
     doneBtn.onclick = () => toggleTaskDone(task);
 
-    const remBtn = document.createElement("button");
-    remBtn.className = "ghost-pill small" + (remLabel ? " reminder-set" : "");
-    remBtn.textContent = remLabel ? "🔔 ערוך תזכורת" : "🔔 תזכורת";
-    remBtn.onclick = () => openQuickReminderModal(task);
+    const postponeBtn = document.createElement("button");
+    postponeBtn.className = "ghost-pill small";
+    postponeBtn.textContent = "📅 דחיה";
+    postponeBtn.onclick = () => openPostponeModal(task);
 
     const editBtn = document.createElement("button");
     editBtn.className = "ghost-pill small";
     editBtn.textContent = "עריכה";
     editBtn.onclick = () => openEditModal({ dateKey: task.dateKey, id: task._id || task.id });
 
-    const postponeBtn = document.createElement("button");
-    postponeBtn.className = "ghost-pill small";
-    postponeBtn.textContent = "דחיה";
-    postponeBtn.onclick = () => openPostponeModal(task);
-
     actions.appendChild(doneBtn);
-    actions.appendChild(remBtn);
-    actions.appendChild(editBtn);
     actions.appendChild(postponeBtn);
+    actions.appendChild(editBtn);
 
     item.appendChild(header);
     item.appendChild(meta);
@@ -3595,11 +3589,11 @@ function renderDayEvents(dateKey) {
 
       actions.appendChild(doneBtn);
 
-      const remBtn = document.createElement("button");
-      remBtn.className = "ghost-pill small" + (remLabel ? " reminder-set" : "");
-      remBtn.textContent = remLabel ? "🔔 ערוך תזכורת" : "🔔 תזכורת";
-      remBtn.onclick = () => openQuickReminderModal({ ...ev, dateKey, id: ev._id || ev.id });
-      actions.appendChild(remBtn);
+      const postponeBtn = document.createElement("button");
+      postponeBtn.className = "ghost-pill small";
+      postponeBtn.textContent = "📅 דחיה";
+      postponeBtn.onclick = () => openPostponeModal({ ...ev, dateKey, _id: ev._id || ev.id, id: ev._id || ev.id });
+      actions.appendChild(postponeBtn);
 
       const editBtn = document.createElement("button");
       editBtn.className = "ghost-pill small";
@@ -8502,21 +8496,44 @@ let _postponeTask = null;
 
 function openPostponeModal(task) {
   _postponeTask = task;
-  el("postponeModal")?.classList.remove("hidden");
+  const modal = el("postponeModal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+
+  const titleEl = el("postponeTaskTitle");
+  if (titleEl) {
+    titleEl.textContent = task?.title ? `📌 ${task.title}` : "";
+  }
 
   // ברירת מחדל: מחר באותה שעה
-  if (el("postponeDateInput")) el("postponeDateInput").value = getTomorrowKey();
+  const tomorrowKey = getTomorrowKey();
+  if (el("postponeDateInput")) el("postponeDateInput").value = tomorrowKey;
   if (el("postponeTimeInput")) el("postponeTimeInput").value = task.startTime || "";
 
   document.querySelectorAll("[data-close-postpone]").forEach((b) => {
-    b.onclick = () => el("postponeModal")?.classList.add("hidden");
+    b.onclick = () => modal.classList.add("hidden");
   });
+
+  const btnTomorrowQuick = el("btnPostponeTomorrowQuick");
+  if (btnTomorrowQuick) {
+    btnTomorrowQuick.onclick = async () => {
+      if (!_postponeTask) return;
+      const targetTomorrow = (_postponeTask.dateKey && _postponeTask.dateKey !== "undated")
+        ? getNextDayKey(_postponeTask.dateKey)
+        : getTomorrowKey();
+      const finalTarget = targetTomorrow < dateKeyFromDate(new Date()) ? getTomorrowKey() : targetTomorrow;
+      const time = el("postponeTimeInput")?.value || _postponeTask.startTime || null;
+      modal.classList.add("hidden");
+      await moveItemsToDate([_postponeTask], finalTarget, time);
+      showToast(`⏭️ נדחה למחר (${formatShortDateHe(finalTarget)})${time ? " " + time : ""}`);
+    };
+  }
 
   el("postponeOk").onclick = async () => {
     const date = el("postponeDateInput").value;
     const time = el("postponeTimeInput").value || null;
     if (!date) return;
-    el("postponeModal").classList.add("hidden");
+    modal.classList.add("hidden");
     await moveItemsToDate([_postponeTask], date, time);
     showToast(`📅 נדחה ל-${formatShortDateHe(date)}${time ? " " + time : ""}`);
   };
@@ -9409,6 +9426,9 @@ function openDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
   const modal = el("dailySummaryModal");
   if (!modal) return;
 
+  // איפוס מונה ההתקדמות בכל פתיחה חדשה של הסיכום היומי
+  state.ui._summaryWizardHandled = 0;
+
   const closeSummary = () => modal.classList.add("hidden");
   qsa("[data-close-daily-summary], [data-close-summary], .modal-header .icon-btn", modal).forEach((b) => {
     b.onclick = closeSummary;
@@ -9452,6 +9472,7 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
   const dayEventsObj = state.cache.events?.[dateKey] || {};
   const completedToday = [];
   const uncompletedToday = [];
+  const reviewQueueToday = [];
 
   Object.entries(dayEventsObj).forEach(([id, ev]) => {
     if (!ev) return;
@@ -9464,8 +9485,13 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       completedToday.push(item);
     } else {
       uncompletedToday.push(item);
+      if (!ev.reviewIgnored) {
+        reviewQueueToday.push(item);
+      }
     }
   });
+
+  reviewQueueToday.sort((a, b) => (a.startTime || "99:99").localeCompare(b.startTime || "99:99"));
 
   // משימות ללא תאריך שבוצעו ביום הזה נספרות ליום שבו בוצעו
   Object.entries(state.cache.events?.["undated"] || {}).forEach(([id, ev]) => {
@@ -9478,17 +9504,6 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
 
   state.ui.summaryDayKey = dateKey;
 
-  // משימות שלא בוצעו אתמול – שואלים מה לעשות איתן
-  const yesterdayKey = dateKeyFromDate(addDaysToDate(dayDate, -1));
-  const yesterdayItems = getUnfinishedTasksForReview([yesterdayKey]);
-  const yesterdayHtml = yesterdayItems.length
-    ? `
-      <div class="summary-unfinished-box" id="summaryYesterdayBox">
-        <div class="daily-summary-sec-title">⚠️ משימות שלא בוצעו אתמול (${formatShortDateHe(yesterdayKey)}) – מה לעשות איתן?</div>
-        ${yesterdayItems.map((it) => buildUnfinishedRowHtml(it, getNextDayKey(dateKey))).join("")}
-      </div>`
-    : "";
-
   const totalActionable = completedToday.length + uncompletedToday.length;
   const scorePct = totalActionable > 0
     ? Math.round((completedToday.length / totalActionable) * 100)
@@ -9498,25 +9513,66 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
     .map(([cat, mins]) => `<span class="summary-stat-pill custom">${cat === "SELS" ? "🛗" : "✨"} ${cat}: <strong>${formatMinutesReadable(mins)}</strong></span>`)
     .join("");
 
-  const uncompletedHtml = uncompletedToday.length
-    ? uncompletedToday.map((it) => `
-        <div class="summary-missed-row">
-          <div class="summary-missed-info">
-            <strong>${it.type === "task" ? "📝" : "📅"} ${it.title}</strong>
-            <small>${it.startTime ? it.startTime : "ללא שעה"} • ${it.owner === "shared" ? "משותף" : userName}</small>
-          </div>
-          <div class="summary-missed-actions">
-            <button type="button" class="ghost-pill small" onclick="window.completeDailySummaryItem('${dateKey}','${it._id}')">✔ בוצע</button>
-            <button type="button" class="ghost-pill small" onclick="window.moveDailySummaryItemToTomorrow('${dateKey}','${it._id}')">⏭️ למחר</button>
-          </div>
+  // מעבר אחת-אחת על המשימות שלא בוצעו באותו יום
+  const handledSoFar = Number(state.ui._summaryWizardHandled || 0);
+  const totalWizardSteps = handledSoFar + reviewQueueToday.length;
+  const currentStepNum = handledSoFar + 1;
+  const currentItem = reviewQueueToday[0] || null;
+  const nextDayKey = getNextDayKey(dateKey);
+
+  let stepByStepHtml = "";
+  if (currentItem) {
+    const icon = (typeof getSmartFunnyEventIcon === "function" && getSmartFunnyEventIcon(currentItem)) || (currentItem.type === "task" ? "📝" : "📅");
+    const timeLabel = currentItem.startTime
+      ? `🕒 ${currentItem.startTime}${currentItem.endTime ? "–" + currentItem.endTime : ""}`
+      : "ללא שעה מוגדרת";
+    const ownerLabel = currentItem.owner === "shared" ? "משותף 👥" : userName;
+    const progressPct = totalWizardSteps > 0 ? Math.round(((currentStepNum - 1) / totalWizardSteps) * 100) : 0;
+    const safeId = escHtml(currentItem._id);
+    const safeDk = escHtml(dateKey);
+
+    stepByStepHtml = `
+      <div class="summary-step-card">
+        <div class="summary-step-top">
+          <span class="summary-step-badge">משימה ${currentStepNum} מתוך ${totalWizardSteps}</span>
+          <span class="summary-step-rem">נותרו ${reviewQueueToday.length} לבחירה</span>
         </div>
-      `).join("")
-    : `<div class="goal-mini-empty">🎉 מדהים! כל המשימות והאירועים של היום בוצעו במלואם!</div>`;
+        <div class="summary-step-progress-track">
+          <div class="summary-step-progress-fill" style="width:${progressPct}%;"></div>
+        </div>
+        <div class="summary-step-item-box">
+          <div class="summary-step-item-title">${icon} ${escHtml(currentItem.title || "(ללא כותרת)")}</div>
+          <div class="summary-step-item-meta">${timeLabel} • ${ownerLabel}</div>
+        </div>
+        <div class="summary-step-question">מה תרצה לעשות עם המשימה הזו?</div>
+        <div class="summary-step-actions-grid">
+          <button type="button" class="summary-choice-btn choice-done" onclick="window.handleDailySummaryStepAction('${safeDk}','${safeId}','done')">
+            ✔ בוצע
+          </button>
+          <button type="button" class="summary-choice-btn choice-tomorrow" onclick="window.handleDailySummaryStepAction('${safeDk}','${safeId}','tomorrow')">
+            ⏭️ להעביר למחר
+          </button>
+          <button type="button" class="summary-choice-btn choice-other-date" onclick="window.toggleDailySummaryStepDatePicker()">
+            📅 לתאריך אחר
+          </button>
+          <button type="button" class="summary-choice-btn choice-ignore" onclick="window.handleDailySummaryStepAction('${safeDk}','${safeId}','ignore')">
+            🙈 להתעלם
+          </button>
+        </div>
+        <div id="summaryStepDatePickerRow" class="summary-step-date-row hidden">
+          <input type="date" id="summaryStepCustomDate" value="${escHtml(nextDayKey)}" class="summary-step-date-input" />
+          <button type="button" class="primary-pill small" onclick="window.handleDailySummaryStepAction('${safeDk}','${safeId}','customDate')">אישור העברה</button>
+        </div>
+      </div>
+    `;
+  } else {
+    stepByStepHtml = `<div class="goal-mini-empty">🎉 מדהים! עברת על כל המשימות שלא בוצעו להיום!</div>`;
+  }
 
   const completedHtml = completedToday.length
     ? completedToday.map((it) => `
         <div class="goal-mini-item done">
-          <span>✔ <strong>${it.title}</strong> ${it.startTime ? `<small>(${it.startTime})</small>` : ""}</span>
+          <span>✔ <strong>${escHtml(it.title)}</strong> ${it.startTime ? `<small>(${escHtml(it.startTime)})</small>` : ""}</span>
         </div>
       `).join("")
     : `<div class="goal-mini-empty">עדיין לא סומנו משימות שבוצעו היום</div>`;
@@ -9530,7 +9586,10 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       <div class="daily-summary-score-badge">${scorePct}%</div>
     </div>
 
-    ${yesterdayHtml}
+    <div class="daily-summary-section">
+      <div class="daily-summary-sec-title">⏳ משימות שלא נעשו היום – מעבר אחת-אחת (${reviewQueueToday.length}):</div>
+      ${stepByStepHtml}
+    </div>
 
     <div class="daily-summary-24h-box">
       <div class="daily-summary-sec-title">🕒 פילוח 24 שעות היממה (${userName}):</div>
@@ -9546,24 +9605,64 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
     </div>
 
     <div class="daily-summary-section">
-      <div class="daily-summary-sec-title">⏳ מה לא בוצע היום (${uncompletedToday.length}):</div>
-      <div class="daily-summary-list">${uncompletedHtml}</div>
-      ${uncompletedToday.length > 0 ? `
-        <button type="button" class="primary-pill full-width" style="margin-top:8px;" onclick="window.rolloverAllTodayToTomorrow('${dateKey}')">
-          ⏭️ העבר את כל מה שלא בוצע למחר (${uncompletedToday.length})
-        </button>
-      ` : ""}
-    </div>
-
-    <div class="daily-summary-section">
       <div class="daily-summary-sec-title">✅ מה בוצע היום (${completedToday.length}):</div>
       <div class="daily-summary-list">${completedHtml}</div>
     </div>
   `;
+}
 
-  const yBox = el("summaryYesterdayBox");
-  if (yBox) {
-    bindUnfinishedActions(yBox, () => renderDailySummaryModal(dateKey));
+function toggleDailySummaryStepDatePicker() {
+  const row = el("summaryStepDatePickerRow");
+  if (!row) return;
+  row.classList.toggle("hidden");
+  if (!row.classList.contains("hidden")) {
+    el("summaryStepCustomDate")?.focus();
+  }
+}
+
+async function handleDailySummaryStepAction(dateKey, id, action) {
+  const ev = state.cache.events?.[dateKey]?.[id];
+  if (!ev) {
+    renderDailySummaryModal(dateKey);
+    return;
+  }
+
+  if (action === "done") {
+    state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
+    await completeDailySummaryItem(dateKey, id);
+    return;
+  }
+
+  if (action === "tomorrow") {
+    state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
+    await moveDailySummaryItemToTomorrow(dateKey, id);
+    showToast("⏭️ הועבר למחר!");
+    return;
+  }
+
+  if (action === "customDate") {
+    const targetDate = el("summaryStepCustomDate")?.value;
+    if (!targetDate) {
+      showToast("נא לבחור תאריך להעברה");
+      return;
+    }
+    state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
+    await moveItemsToDate([{ ...ev, _id: id, dateKey }], targetDate);
+    showToast(`📅 הועבר ל-${formatShortDateHe(targetDate)}`);
+    renderDailySummaryModal(dateKey);
+    try { updateStats(); } catch {}
+    return;
+  }
+
+  if (action === "ignore") {
+    state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
+    ev.reviewIgnored = true;
+    try {
+      await update(ref(db, `events/${dateKey}/${id}`), { reviewIgnored: true });
+    } catch {}
+    showToast("🙈 התעלמנו ועברנו למשימה הבאה");
+    renderDailySummaryModal(dateKey);
+    try { updateStats(); } catch {}
   }
 }
 
@@ -9942,6 +10041,12 @@ if (userSel) {
   if (el("btnShowSummaryNow")) {
     el("btnShowSummaryNow").onclick = () => openDailySummaryModal();
   }
+  if (el("btnOpenDailySummaryFromStats")) {
+    el("btnOpenDailySummaryFromStats").onclick = () => {
+      const targetDay = el("completedToDate")?.value || dateKeyFromDate(new Date());
+      openDailySummaryModal(targetDay);
+    };
+  }
 
   // הגדרת זמן ברירת מחדל לנודניק בהגדרות היומן
   syncSnoozeUI();
@@ -10118,6 +10223,8 @@ if (userSel) {
   window.completeDailySummaryItem = completeDailySummaryItem;
   window.moveDailySummaryItemToTomorrow = moveDailySummaryItemToTomorrow;
   window.rolloverAllTodayToTomorrow = rolloverAllTodayToTomorrow;
+  window.handleDailySummaryStepAction = handleDailySummaryStepAction;
+  window.toggleDailySummaryStepDatePicker = toggleDailySummaryStepDatePicker;
   window.openQuickAddFromWidget = openQuickAddFromWidget;
   window.openShabbatHomePrompt = openShabbatHomePrompt;
 }

@@ -575,6 +575,17 @@
         return refresh();
       }
       if (t.closest("#stvGoals")) { const b = $("btnOpenGoals"); if (b) b.click(); return; }
+      if (t.closest("#stvDailySummary")) {
+        const r = currentRange();
+        const today = todayKey();
+        const targetDay = (ui.period === "day" && isKey(r.start))
+          ? r.start
+          : (r.start <= today && today <= r.end ? today : (isKey(r.end) ? r.end : today));
+        if (typeof window.openDailySummaryModal === "function") {
+          window.openDailySummaryModal(targetDay);
+        }
+        return;
+      }
       const row = t.closest(".stv-row");
       if (row) openSheet(row.dataset.stvKind, Number(row.dataset.stvIdx));
     });
