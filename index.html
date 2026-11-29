@@ -63,7 +63,7 @@
   <div id="app">
     <header class="app-header">
       <div class="header-top">
-        <button id="btnThemeToggle" class="icon-btn" title="מצב יום/לילה">🌓</button>
+        <button id="btnHeaderDailySummary" class="icon-btn" title="סיכום יומי" aria-label="סיכום יומי">📊</button>
 
         <div class="header-bottom">
           <button id="btnPrevMonth" class="icon-btn">‹</button>
@@ -313,6 +313,12 @@
               <button type="button" id="btnSettingsForceUpdate" class="primary-pill full-width">🔄 עדכן עכשיו לגרסה החדשה (סנכרון מיידי)</button>
               <a id="btnSettingsDownloadApk" href="https://raw.githubusercontent.com/binyamin543210-sys/ABCZ/main/BNAPP.apk" target="_blank" rel="noopener" class="ghost-pill full-width widget-apk-link" style="text-align:center;">📥 הורד עדכון אפליקציית אנדרואיד (BNAPP.apk)</a>
             </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-icon">🌓</span>
+            <span class="setting-label">מצב יום / לילה</span>
+            <button type="button" id="btnThemeToggle" class="ghost-pill small" title="מצב יום/לילה">החלף מצב</button>
           </div>
 
           <div class="setting-row">

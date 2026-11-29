@@ -10041,6 +10041,11 @@ if (userSel) {
   if (el("btnShowSummaryNow")) {
     el("btnShowSummaryNow").onclick = () => openDailySummaryModal();
   }
+  if (el("btnHeaderDailySummary")) {
+    el("btnHeaderDailySummary").onclick = () => {
+      try { openDailySummaryModal(dateKeyFromDate(new Date())); } catch (e) { console.warn("open summary error", e); }
+    };
+  }
   if (el("btnOpenDailySummaryFromStats")) {
     el("btnOpenDailySummaryFromStats").onclick = () => {
       const targetDay = el("completedToDate")?.value || dateKeyFromDate(new Date());
