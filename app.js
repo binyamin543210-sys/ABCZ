@@ -180,7 +180,8 @@ function matchesQuickOwnerFilter(ev, filterMode = "all", dateKey = "") {
   if (isDefaultEvent(ev)) {
     const dk = dateKey || ev.dateKey || "";
     const isTue = dk && dk !== "undated" && /^\d{4}-\d{2}-\d{2}$/.test(dk) && parseDateKey(dk).getDay() === 2;
-    if (isTue || ev.owner === "binyamin") {
+    const isEveningBlock = ev.statCategory === "אוכל ומקלחות";
+    if ((isTue && !isEveningBlock) || ev.owner === "binyamin") {
       // ביום שלישי: כל הגדרות סדר היום הקבועות הן של בנימין בלבד!
       if (state.currentUser === "nana") return false;
       if (filterMode === "shared") return false;
@@ -577,6 +578,17 @@ function isSameDay(d1, d2) {
 const isShabbat = (date) => date.getDay() === 6;
 const isFriday  = (date) => date.getDay() === 5;
 
+// סדר ערב קבוע (א׳–ה׳): הכנת אוכל, קקי, סידור בית, ארוחה, כלים, מקלחות
+const EVENING_ROUTINE_SPECS = [
+  { key: "def_cook", title: "הכנת אוכל", startTime: "16:50", endTime: "17:30", owner: "nana", statCategory: "אוכל ומקלחות" },
+  { key: "def_poop", title: "קקי", startTime: "16:50", endTime: "17:10", owner: "binyamin", statCategory: "אוכל ומקלחות" },
+  { key: "def_tidy", title: "סידור בית לארוחה", startTime: "17:10", endTime: "17:30", owner: "binyamin", statCategory: "אוכל ומקלחות" },
+  { key: "def_meal", title: "ארוחה משותפת", startTime: "17:30", endTime: "18:00", owner: "shared", statCategory: "אוכל ומקלחות" },
+  { key: "def_dishes", title: "שטיפת כלים משותפת", startTime: "18:00", endTime: "18:30", owner: "shared", statCategory: "אוכל ומקלחות" },
+  { key: "def_shower_nana", title: "מקלחת ננה", startTime: "18:30", endTime: "18:40", owner: "nana", statCategory: "אוכל ומקלחות" },
+  { key: "def_shower_binyamin", title: "מקלחת בנימין", startTime: "18:40", endTime: "19:00", owner: "binyamin", statCategory: "אוכל ומקלחות" }
+];
+
 function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
   let day = typeof dayOrDate === "number" ? dayOrDate : 0;
   let dk = null;
@@ -611,7 +623,7 @@ function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
       { key: "def_drive_work", title: "נסיעה לעבודה", startTime: "07:00", endTime: "07:30", owner: "shared", statCategory: "נסיעות" },
       { key: "def_work", title: "עבודה", startTime: "07:30", endTime: "16:30", owner: "shared", statCategory: "עבודה" },
       { key: "def_drive_home", title: "נסיעה לבית", startTime: "16:30", endTime: "16:50", owner: "shared", statCategory: "נסיעות" },
-      { key: "def_food_shower", title: "אוכל ומקלחות", startTime: "16:50", endTime: "18:30", owner: "shared", statCategory: "אוכל ומקלחות" }
+      ...EVENING_ROUTINE_SPECS.map((s) => ({ ...s }))
     ];
   }
   // בימים א, ד (Sunday = 0, Wednesday = 3)
@@ -622,7 +634,7 @@ function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
       { key: "def_drive_work", title: "נסיעה לעבודה", startTime: "07:15", endTime: "07:50", owner: "shared", statCategory: "נסיעות" },
       { key: "def_work", title: "עבודה", startTime: "07:50", endTime: "16:30", owner: "shared", statCategory: "עבודה" },
       { key: "def_drive_home", title: "נסיעה לבית", startTime: "16:30", endTime: "16:50", owner: "shared", statCategory: "נסיעות" },
-      { key: "def_food_shower", title: "אוכל ומקלחות", startTime: "16:50", endTime: "18:30", owner: "shared", statCategory: "אוכל ומקלחות" }
+      ...EVENING_ROUTINE_SPECS.map((s) => ({ ...s }))
     ];
   }
   // ביום ג (Tuesday = 2) – ההגדרות רק לבנימין!
@@ -633,7 +645,7 @@ function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
       { key: "def_drive_work", title: "נסיעה לעבודה", startTime: "08:15", endTime: "08:30", owner: "binyamin", statCategory: "נסיעות" },
       { key: "def_work", title: "עבודה", startTime: "08:30", endTime: "16:30", owner: "binyamin", statCategory: "עבודה" },
       { key: "def_drive_home", title: "נסיעה לבית", startTime: "16:30", endTime: "16:50", owner: "binyamin", statCategory: "נסיעות" },
-      { key: "def_food_shower", title: "אוכל ומקלחות", startTime: "16:50", endTime: "18:30", owner: "binyamin", statCategory: "אוכל ומקלחות" }
+      ...EVENING_ROUTINE_SPECS.map((s) => ({ ...s }))
     ];
   }
   // שישי ושבת (5, 6)
@@ -9443,6 +9455,7 @@ async function openShabbatHomePrompt(onDone) {
   };
   qsa("[data-close-shabbat-home]", modal).forEach((b) => (b.onclick = finish));
 
+  try { if (window.BNAPPLaundry) window.BNAPPLaundry.mountEmbedded(el("laundryEmbed")); } catch (e) { console.warn("laundry embed", e); }
   modal.classList.remove("hidden");
 }
 
@@ -10916,6 +10929,7 @@ async function startWeeklyPlanningFlow() {
         onClose: resolve
       })
     );
+    try { if (window.BNAPPLaundry) await window.BNAPPLaundry.ensurePlanNow(); } catch (e) { console.warn("laundry plan", e); }
     await new Promise((resolve) => openShabbatHomePrompt(resolve));
     await new Promise((resolve) => openFreeTimeSuggestionsModal(resolve));
     openGoalsModal({ showMotzashBanner: true });
