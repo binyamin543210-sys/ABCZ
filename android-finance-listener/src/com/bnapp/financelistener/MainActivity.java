@@ -1,12 +1,16 @@
 package com.bnapp.financelistener;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
@@ -21,6 +25,7 @@ public class MainActivity extends Activity {
 
     private TextView statusText;
     private TextView logText;
+    private TextView diagText;
     private Button btnBinyamin;
     private Button btnNana;
     private Button btnShared;
@@ -43,19 +48,19 @@ public class MainActivity extends Activity {
 
         // Header
         TextView title = new TextView(this);
-        title.setText("💰 BNAPP כספים אוטומטי");
-        title.setTextSize(22f);
+        title.setText("💰 BNAPP כספים אוטומטי (v1.1)");
+        title.setTextSize(21f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("קולט אוטומטית התראות קנייה (Wallet, אשראי, Bit, PayBox ובנקים) ושולח ישירות לטאב כספים ב-BNAPP.");
-        subtitle.setTextSize(13.5f);
+        subtitle.setText("קולט אוטומטית התראות מ-Google Wallet, Samsung Wallet, כרטיסי אשראי, Bit, PayBox ובנקים — ושולח ל-BNAPP.");
+        subtitle.setTextSize(13f);
         subtitle.setTextColor(Color.parseColor("#CBD5E1"));
         subtitle.setGravity(Gravity.CENTER);
-        subtitle.setPadding(0, dp(8), 0, dp(18));
+        subtitle.setPadding(0, dp(8), 0, dp(16));
         root.addView(subtitle);
 
         // Status Card
@@ -75,6 +80,19 @@ public class MainActivity extends Activity {
             }
         });
         statusCard.addView(btnPerm);
+
+        Button btnBattery = makeButton("🔋 בטל חיסכון בסוללה (חובה בגלקסי)", "#475569", "#FFFFFF");
+        btnBattery.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+                Toast.makeText(this, "כנס ל'סוללה' ובחר 'ללא הגבלה'", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "הגדרות ← יישומים ← BNAPP כספים ← סוללה ← ללא הגבלה", Toast.LENGTH_LONG).show();
+            }
+        });
+        statusCard.addView(btnBattery);
 
         btnToggle = makeButton("⏸️ השהה קליטה זמנית", "#334155", "#FFFFFF");
         btnToggle.setOnClickListener(v -> {
@@ -130,7 +148,7 @@ public class MainActivity extends Activity {
         logCard.addView(btnTest);
 
         TextView logHeader = new TextView(this);
-        logHeader.setText("📋 קליטות אחרונות:");
+        logHeader.setText("📋 קליטות שנשלחו:");
         logHeader.setTextColor(Color.WHITE);
         logHeader.setTextSize(14f);
         logHeader.setTypeface(null, Typeface.BOLD);
@@ -142,6 +160,34 @@ public class MainActivity extends Activity {
         logText.setTextSize(12.5f);
         logText.setLineSpacing(dp(4), 1f);
         logCard.addView(logText);
+
+        TextView diagHeader = new TextView(this);
+        diagHeader.setText("🔍 לוג אבחון (התראות תשלום שזוהו במכשיר):");
+        diagHeader.setTextColor(Color.parseColor("#38BDF8"));
+        diagHeader.setTextSize(13.5f);
+        diagHeader.setTypeface(null, Typeface.BOLD);
+        diagHeader.setPadding(0, dp(16), 0, dp(6));
+        logCard.addView(diagHeader);
+
+        diagText = new TextView(this);
+        diagText.setTextColor(Color.parseColor("#94A3B8"));
+        diagText.setTextSize(11.5f);
+        diagText.setLineSpacing(dp(3), 1f);
+        logCard.addView(diagText);
+
+        Button btnCopyDiag = makeButton("📋 העתק לוג אבחון", "#1E40AF", "#FFFFFF");
+        btnCopyDiag.setOnClickListener(v -> {
+            SharedPreferences prefs = getSharedPreferences(PaymentNotificationService.PREFS_NAME, MODE_PRIVATE);
+            String d = prefs.getString(PaymentNotificationService.KEY_DIAG_LOG, "");
+            String l = prefs.getString(PaymentNotificationService.KEY_LOG, "");
+            String all = "=== SENT ===\n" + l + "\n\n=== DIAG ===\n" + d;
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("BNAPP Finance Log", all));
+                Toast.makeText(this, "✅ הלוג הועתק!", Toast.LENGTH_SHORT).show();
+            }
+        });
+        logCard.addView(btnCopyDiag);
 
         root.addView(logCard);
 
@@ -185,7 +231,10 @@ public class MainActivity extends Activity {
         styleChip(btnShared, "shared".equals(owner));
 
         String log = prefs.getString(PaymentNotificationService.KEY_LOG, "");
-        logText.setText(log.isEmpty() ? "עדיין לא נשלחו קניות. בצע קנייה או לחץ על כפתור הבדיקה למעלה." : log);
+        logText.setText(log.isEmpty() ? "עדיין לא נשלחו קניות." : log);
+
+        String diag = prefs.getString(PaymentNotificationService.KEY_DIAG_LOG, "");
+        diagText.setText(diag.isEmpty() ? "עדיין לא נקלטו התראות תשלום מהמכשיר." : diag);
     }
 
     private Button makeOwnerChip(String label, String value) {

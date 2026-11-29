@@ -32,6 +32,7 @@ public class PaymentNotificationService extends NotificationListenerService {
     public static final String PREFS_NAME = "bnapp_fin_prefs";
     public static final String KEY_OWNER = "owner";
     public static final String KEY_LOG = "recent_log";
+    public static final String KEY_DIAG_LOG = "diag_log";
     public static final String KEY_ENABLED = "enabled";
 
     public static final String WEBHOOK_URL =
@@ -39,11 +40,13 @@ public class PaymentNotificationService extends NotificationListenerService {
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
-    // Known Israeli payment, wallet, credit card & banking apps
+    // Known payment, wallet, credit card & Israeli banking apps
     private static final Set<String> PAYMENT_PACKAGES = new HashSet<>(Arrays.asList(
             "com.google.android.apps.walletnfcrel", // Google Wallet
             "com.google.android.apps.nbu.paisa.user", // Google Pay
+            "com.google.android.gms", // Google Play Services (Tap & Pay / Wallet notifications!)
             "com.samsung.android.spay", // Samsung Wallet / Pay
+            "com.samsung.android.samsungpass", // Samsung Pass / Wallet
             "com.max.app", // Max
             "com.leumicard.app", // Max legacy
             "com.cal.cal4u", // Cal
@@ -62,19 +65,20 @@ public class PaymentNotificationService extends NotificationListenerService {
             "com.onezero.app" // One Zero
     ));
 
-    // SMS / Messaging packages (allowed ONLY when text explicitly looks like a payment charge)
-    private static final Set<String> SMS_PACKAGES = new HashSet<>(Arrays.asList(
+    // Packages that send lots of non-payment notifications (require currency + not ignored)
+    private static final Set<String> STRICT_CURRENCY_PACKAGES = new HashSet<>(Arrays.asList(
+            "com.google.android.gms",
             "com.google.android.apps.messaging",
             "com.samsung.android.messaging"
     ));
 
     private static final Pattern CURRENCY_PATTERN = Pattern.compile(
-            "(₪|ש\"ח|ש״ח|שח\\b|שקל|\\bILS\\b|\\bNIS\\b|\\$|€)",
+            "(₪|ש\"ח|ש״ח|ש'ח|שח\\b|שקל|\\bILS\\b|\\bNIS\\b|\\$|€)",
             Pattern.CASE_INSENSITIVE
     );
 
     private static final Pattern CHARGE_KEYWORD_PATTERN = Pattern.compile(
-            "(עסקה|רכישה|קנייה|קניה|חיוב|חויב|תשלום|שולם|שילמת|העברת|בוצע|אושרה|paid|spent|purchase|charged|transaction)",
+            "(עסקה|רכישה|קנייה|קניה|חיוב|חויב|תשלום|שולם|שילמת|העברת|בוצע|אושרה|ויזה|מאסטרקארד|אמריקן|ישראכרט|כרטיס|paid|spent|purchase|charged|transaction|wallet|visa|mastercard)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -85,6 +89,12 @@ public class PaymentNotificationService extends NotificationListenerService {
 
     private static String lastFingerprint = "";
     private static long lastFingerprintTime = 0L;
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        appendDiag(this, "🟢 השירות התחבר למערכת ההתראות");
+    }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
@@ -102,47 +112,82 @@ public class PaymentNotificationService extends NotificationListenerService {
         Bundle extras = notif.extras;
         if (extras == null) return;
 
-        CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
-        CharSequence textCs = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-        if (textCs == null || textCs.length() == 0) {
-            textCs = extras.getCharSequence(Notification.EXTRA_TEXT);
+        String title = getExtraString(extras, Notification.EXTRA_TITLE);
+        String bigText = getExtraString(extras, Notification.EXTRA_BIG_TEXT);
+        String regularText = getExtraString(extras, Notification.EXTRA_TEXT);
+        String subText = getExtraString(extras, Notification.EXTRA_SUB_TEXT);
+        String summaryText = getExtraString(extras, Notification.EXTRA_SUMMARY_TEXT);
+
+        StringBuilder linesSb = new StringBuilder();
+        CharSequence[] textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (textLines != null) {
+            for (CharSequence line : textLines) {
+                if (line != null && line.length() > 0) {
+                    if (linesSb.length() > 0) linesSb.append(" | ");
+                    linesSb.append(line.toString().trim());
+                }
+            }
         }
 
-        String title = titleCs != null ? titleCs.toString().trim() : "";
-        String text = textCs != null ? textCs.toString().trim() : "";
-        String combined = (title + " " + text).trim();
+        String primaryText = !bigText.isEmpty() ? bigText : regularText;
+        if (primaryText.isEmpty()) primaryText = linesSb.toString();
+        if (!subText.isEmpty() && !primaryText.contains(subText)) {
+            primaryText = primaryText.isEmpty() ? subText : primaryText + " • " + subText;
+        }
+        if (!summaryText.isEmpty() && !primaryText.contains(summaryText) && CURRENCY_PATTERN.matcher(summaryText).find()) {
+            primaryText = primaryText.isEmpty() ? summaryText : primaryText + " • " + summaryText;
+        }
+
+        String combined = (title + " " + primaryText).trim();
         if (combined.isEmpty()) return;
 
-        // Filter out OTP / declined / refunds locally on device
-        if (IGNORE_PATTERN.matcher(combined).find()) return;
+        boolean hasCurrency = CURRENCY_PATTERN.matcher(combined).find();
+        boolean hasKeyword = CHARGE_KEYWORD_PATTERN.matcher(combined).find();
+        String pkgLower = pkg.toLowerCase(Locale.US);
 
         boolean isKnownPaymentApp = PAYMENT_PACKAGES.contains(pkg)
-                || pkg.toLowerCase(Locale.US).contains("wallet")
-                || pkg.toLowerCase(Locale.US).contains("isracard")
-                || pkg.toLowerCase(Locale.US).contains("paybox")
-                || pkg.toLowerCase(Locale.US).contains("leumi")
-                || pkg.toLowerCase(Locale.US).contains("hapoalim")
-                || pkg.toLowerCase(Locale.US).contains("discount")
-                || pkg.toLowerCase(Locale.US).contains("mizrahi");
+                || pkgLower.contains("wallet")
+                || pkgLower.contains("spay")
+                || pkgLower.contains("isracard")
+                || pkgLower.contains("paybox")
+                || pkgLower.contains("cal4u")
+                || pkgLower.contains("leumi")
+                || pkgLower.contains("hapoalim")
+                || pkgLower.contains("discount")
+                || pkgLower.contains("mizrahi")
+                || pkgLower.contains("bank");
 
-        boolean isSmsApp = SMS_PACKAGES.contains(pkg);
+        boolean isStrictPkg = STRICT_CURRENCY_PACKAGES.contains(pkg);
 
-        if (isKnownPaymentApp) {
-            if (!CURRENCY_PATTERN.matcher(combined).find() && !CHARGE_KEYWORD_PATTERN.matcher(combined).find()) {
-                return;
+        // Record local diagnostic entry for any payment-related app or notification with currency
+        if (isKnownPaymentApp || hasCurrency) {
+            String shortComb = combined.length() > 70 ? combined.substring(0, 70) + "…" : combined;
+            appendDiag(this, "👀 [" + pkg + "] " + shortComb);
+        }
+
+        // Filter out OTP / declined / refunds locally on device
+        if (IGNORE_PATTERN.matcher(combined).find()) {
+            if (isKnownPaymentApp || hasCurrency) {
+                appendDiag(this, "⛔ סונן (אימות/החזר/דחייה): " + pkg);
             }
-        } else if (isSmsApp) {
-            // SMS must have BOTH a currency sign AND a charge keyword so private SMS are never sent
-            if (!CURRENCY_PATTERN.matcher(combined).find() || !CHARGE_KEYWORD_PATTERN.matcher(combined).find()) {
-                return;
-            }
-        } else {
             return;
+        }
+
+        if (isStrictPkg) {
+            // For GMS (Google Play Services) and SMS: require currency sign
+            // For SMS also require a charge keyword so private messages are never sent
+            if (!hasCurrency) return;
+            if (!pkg.equals("com.google.android.gms") && !hasKeyword) return;
+        } else if (isKnownPaymentApp) {
+            if (!hasCurrency && !hasKeyword) return;
+        } else {
+            // Unknown app: ONLY accept if it has BOTH currency sign AND explicit charge keyword (e.g. a bank/card app with a new package name)
+            if (!hasCurrency || !hasKeyword) return;
         }
 
         // Prevent rapid duplicate fire for same notification update
         long now = System.currentTimeMillis();
-        String fp = pkg + "|" + title + "|" + text;
+        String fp = pkg + "|" + title + "|" + primaryText;
         if (fp.equals(lastFingerprint) && (now - lastFingerprintTime) < 15000L) {
             return;
         }
@@ -150,9 +195,21 @@ public class PaymentNotificationService extends NotificationListenerService {
         lastFingerprintTime = now;
 
         String appName = resolveAppName(pkg);
+        if (pkg.equals("com.google.android.gms")) {
+            appName = "Google Wallet";
+        }
         String owner = prefs.getString(KEY_OWNER, "binyamin");
 
-        sendToFirebase(this, title, text, appName, owner, now, null);
+        sendToFirebase(this, title, primaryText, appName, owner, now, null);
+    }
+
+    private String getExtraString(Bundle extras, String key) {
+        try {
+            CharSequence cs = extras.getCharSequence(key);
+            return cs != null ? cs.toString().trim() : "";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private String resolveAppName(String pkg) {
@@ -215,18 +272,26 @@ public class PaymentNotificationService extends NotificationListenerService {
     }
 
     public static void appendLog(Context ctx, String line) {
+        appendRingPref(ctx, KEY_LOG, line, 8);
+    }
+
+    public static void appendDiag(Context ctx, String line) {
+        appendRingPref(ctx, KEY_DIAG_LOG, line, 12);
+    }
+
+    private static void appendRingPref(Context ctx, String key, String line, int maxLines) {
         try {
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
-            String entry = time + " • " + (line.length() > 110 ? line.substring(0, 110) + "…" : line);
-            String prev = prefs.getString(KEY_LOG, "");
+            String time = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
+            String entry = time + " • " + (line.length() > 120 ? line.substring(0, 120) + "…" : line);
+            String prev = prefs.getString(key, "");
             String[] parts = prev.isEmpty() ? new String[0] : prev.split("\n");
             StringBuilder sb = new StringBuilder(entry);
-            int limit = Math.min(parts.length, 7);
+            int limit = Math.min(parts.length, maxLines - 1);
             for (int i = 0; i < limit; i++) {
                 sb.append("\n").append(parts[i]);
             }
-            prefs.edit().putString(KEY_LOG, sb.toString()).apply();
+            prefs.edit().putString(key, sb.toString()).apply();
         } catch (Exception ignored) {}
     }
 }
