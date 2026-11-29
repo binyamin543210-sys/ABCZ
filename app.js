@@ -3469,6 +3469,8 @@ try {
   const dateKey = dateKeyFromDate(date);
   state.ui.openDayKey = dateKey;
 
+  try { window.BNAPPFinance?.renderDaySummary(dateKey); } catch {}
+
   refreshDayModalStatusUI(date);
 
   ensureDefaultDayEvents(date).then(() => {
@@ -4480,6 +4482,7 @@ const SCREEN_TITLES = {
   tasksSection: "✅ משימות ואירועים",
   shoppingSection: "🛒 רשימת קניות",
   statsSection: "📊 סטטיסטיקות",
+  financeSection: "💰 כספים",
   settingsSection: "⚙️ הגדרות"
 };
 
@@ -4488,6 +4491,35 @@ function setActiveScreenMeta(targetId) {
   const t = document.getElementById("screenTitle");
   if (t) t.textContent = SCREEN_TITLES[targetId] || "";
 }
+
+function switchScreen(targetId) {
+  if (!targetId || !el(targetId)) return;
+  const btns = qsa(".bottom-nav .nav-btn");
+  btns.forEach((b) => b.classList.toggle("active", b.dataset.target === targetId));
+  const settingsHeaderBtn = el("btnHeaderSettings");
+  if (settingsHeaderBtn) {
+    settingsHeaderBtn.classList.toggle("active", targetId === "settingsSection");
+  }
+  try { sessionStorage.setItem("bnapp_active_screen", targetId); } catch {}
+  qsa(".screen").forEach((s) => s.classList.remove("active"));
+  el(targetId)?.classList.add("active");
+  setActiveScreenMeta(targetId);
+
+  if (targetId === "statsSection") {
+    try { updateStats(); } catch (e) { console.warn("updateStats error:", e); }
+    setTimeout(() => {
+      try {
+        if (workFreeChart) {
+          workFreeChart.resize();
+          workFreeChart.update();
+        }
+      } catch {}
+    }, 60);
+  } else if (targetId === "financeSection") {
+    try { window.BNAPPFinance?.onScreenShown(); } catch (e) { console.warn("finance render error:", e); }
+  }
+}
+window.switchScreen = switchScreen;
 
 function initBottomNav() {
   const btns = qsa(".bottom-nav .nav-btn");
@@ -4499,32 +4531,24 @@ function initBottomNav() {
     }
   } catch {}
 
-  btns.forEach((b) => b.classList.toggle("active", b.dataset.target === initialScreen));
-  qsa(".screen").forEach((s) => s.classList.toggle("active", s.id === initialScreen));
-  setActiveScreenMeta(initialScreen);
+  switchScreen(initialScreen);
 
   btns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      btns.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      const targetId = btn.dataset.target;
-      try { sessionStorage.setItem("bnapp_active_screen", targetId); } catch {}
-      qsa(".screen").forEach((s) => s.classList.remove("active"));
-      el(targetId)?.classList.add("active");
-      setActiveScreenMeta(targetId);
-      if (targetId === "statsSection") {
-        try { updateStats(); } catch (e) { console.warn("updateStats error:", e); }
-        setTimeout(() => {
-          try {
-            if (workFreeChart) {
-              workFreeChart.resize();
-              workFreeChart.update();
-            }
-          } catch {}
-        }, 60);
-      }
+      switchScreen(btn.dataset.target);
     });
   });
+
+  const settingsHeaderBtn = el("btnHeaderSettings");
+  if (settingsHeaderBtn) {
+    settingsHeaderBtn.addEventListener("click", () => {
+      if (document.body.dataset.screen === "settingsSection") {
+        switchScreen("calendarSection");
+      } else {
+        switchScreen("settingsSection");
+      }
+    });
+  }
 }
 
 function initTasksFilters() {
@@ -10037,6 +10061,7 @@ if (userSel) {
       qs("#tasksSection .segmented-btn.active")?.dataset.filter || "undated"
     );
     updateStats();
+    try { window.BNAPPFinance?.onUserChange(); } catch {}
   };
 }
   el("btnPrevMonth").onclick = () => { state.currentDate.setMonth(state.currentDate.getMonth() - 1); renderCalendar(); };
@@ -10045,7 +10070,7 @@ if (userSel) {
   el("btnFabAdd").onclick = () => openEditModal({});
   el("btnAddTask").onclick = () => openEditModal({});
 
-  el("btnCity").onclick = () => qs('[data-target="settingsSection"]')?.click();
+  el("btnCity").onclick = () => switchScreen("settingsSection");
   el("btnSaveCity").onclick = saveCitySettings;
   if (el("btnUseGps")) {
     el("btnUseGps").onclick = useGpsLocation;

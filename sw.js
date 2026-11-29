@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-4-ignore-session';
+const CACHE_NAME = 'bnapp-v4-9-5-finance';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -23,6 +23,7 @@ self.addEventListener('install', (event) => {
       cache.addAll([
         './manifest.webmanifest',
         './singersProfiles.js',
+        './finance.js',
         './favicon.ico',
         './icon-192.png',
         './icon-512.png'
@@ -206,7 +207,7 @@ self.addEventListener("push", (event) => {
 
   const notif = data.notification || {};
   const d = data.data || {};
-  const title = notif.title || d.title || data.title || "? BNAPP – ??????";
+  const title = notif.title || d.title || data.title || "? BNAPP ï¿½ ??????";
   const body = notif.body || d.body || data.body || "?? ?????? ????";
   const snoozeMins = Number(d.snoozeMinutes || swSnoozeMinutes || 10);
 

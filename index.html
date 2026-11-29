@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue35" />
-  <link rel="stylesheet" href="theme.css?v=blue35" />
+  <link rel="stylesheet" href="styles.css?v=blue36" />
+  <link rel="stylesheet" href="theme.css?v=blue36" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -31,10 +31,11 @@
 
   
   <!-- Singers Profiles + App -->
-  <script defer src="singersProfiles.js?v=blue35"></script>
-  <script defer src="travel.js?v=blue35"></script>
-  <script defer src="app.js?v=blue35"></script>
-  <script defer src="statsTopics.js?v=blue35"></script>
+  <script defer src="singersProfiles.js?v=blue36"></script>
+  <script defer src="travel.js?v=blue36"></script>
+  <script defer src="app.js?v=blue36"></script>
+  <script defer src="statsTopics.js?v=blue36"></script>
+  <script defer src="finance.js?v=blue36"></script>
 </head>
 
 <body>
@@ -76,7 +77,7 @@
 
         <div class="screen-title" id="screenTitle"></div>
 
-        <button id="btnGihari" class="primary-pill gihari-btn">✨ ג'יחרי</button>
+        <button id="btnHeaderSettings" class="icon-btn header-settings-btn" title="הגדרות" aria-label="הגדרות">⚙️</button>
       </div>
 
       <div class="header-row">
@@ -322,6 +323,12 @@
           </div>
 
           <div class="setting-row">
+            <span class="setting-icon">✨</span>
+            <span class="setting-label">ג'יחרי (עוזר חכם)</span>
+            <button type="button" id="btnGihari" class="primary-pill small">פתח ג'יחרי</button>
+          </div>
+
+          <div class="setting-row">
             <span class="setting-icon">🎨</span>
             <span class="setting-label">רקע וצבעים</span>
             <span class="swatch-current" id="bgCurrentSwatch"></span>
@@ -466,6 +473,40 @@
 
         </div>
       </section>
+
+      <section id="financeSection" class="screen">
+        <div class="finance-shell">
+          <div class="finance-hero-card">
+            <div class="finance-hero-top">
+              <button type="button" id="btnFinPrevMonth" class="icon-btn fin-nav-btn" aria-label="חודש קודם">›</button>
+              <div class="finance-hero-center">
+                <div id="financeMonthLabel" class="finance-month-label">נובמבר 2026</div>
+                <div id="financeMonthTotal" class="finance-month-total">₪0.00</div>
+                <div id="financeMonthCount" class="finance-month-count">אין קניות החודש</div>
+              </div>
+              <button type="button" id="btnFinNextMonth" class="icon-btn fin-nav-btn" aria-label="חודש הבא">‹</button>
+            </div>
+
+            <div class="finance-controls-row">
+              <div id="financeOwnerFilter" class="owner-quick-filter">
+                <button type="button" data-fin-owner="all" class="owner-filter-btn active">הכל</button>
+                <button type="button" data-fin-owner="mine" class="owner-filter-btn">רק שלי</button>
+                <button type="button" data-fin-owner="shared" class="owner-filter-btn">משותף 👥</button>
+              </div>
+              <div class="finance-action-btns">
+                <button type="button" id="btnFinAutoSetup" class="primary-pill small fin-auto-btn">⚡ חיבור אוטומטי</button>
+                <button type="button" id="btnFinAddManual" class="ghost-pill small" title="הוספה ידנית">+</button>
+              </div>
+            </div>
+
+            <div class="finance-search-row">
+              <input id="financeSearchInput" type="search" class="fin-search-input" placeholder="🔍 חיפוש לפי מטרה, בית עסק או סכום..." autocomplete="off" />
+            </div>
+          </div>
+
+          <div id="financeList" class="finance-list"></div>
+        </div>
+      </section>
     </main>
 
     <nav class="bottom-nav">
@@ -474,7 +515,7 @@
       <button id="btnFabAdd" class="fab-btn" aria-label="הוסף אירוע או משימה">+</button>
       <button data-target="shoppingSection" class="nav-btn"><span class="nav-ico">🛒</span><span class="nav-lbl">קניות</span></button>
       <button data-target="statsSection" class="nav-btn"><span class="nav-ico">📊</span><span class="nav-lbl">סטטיסטיקה</span></button>
-      <button data-target="settingsSection" class="nav-btn"><span class="nav-ico">⚙️</span><span class="nav-lbl">הגדרות</span></button>
+      <button data-target="financeSection" class="nav-btn"><span class="nav-ico">💰</span><span class="nav-lbl">כספים</span></button>
     </nav>
   </div>
 
@@ -512,6 +553,7 @@
         <button id="btnToggleDayWeather" class="ghost-pill small">מזג אוויר</button>
       </div>
 
+      <div id="dayFinanceStrip" class="day-finance-strip hidden"></div>
       <div id="dayAutoBlocks" class="auto-blocks"></div>
       <div id="dayEventsContainer" class="list-container"></div>
     </div>
@@ -1157,6 +1199,97 @@
       </div>
       <div id="statsTopicSheetSub" class="task-meta" style="margin-bottom:8px;"></div>
       <div id="statsTopicSheetBody" class="stv-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- FINANCE EDIT MODAL -->
+  <div id="financeEditModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-fin-edit></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="modal-title" id="finEditTitle">עריכת קנייה</div>
+        <button type="button" class="icon-btn" data-close-fin-edit>✕</button>
+      </div>
+      <form id="financeEditForm" class="form">
+        <div class="grid-2">
+          <div class="field">
+            <label>סכום מדויק (₪)</label>
+            <input id="finAmountInput" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00" />
+          </div>
+          <div class="field">
+            <label>שייך ל</label>
+            <select id="finOwnerInput">
+              <option value="binyamin">בנימין</option>
+              <option value="nana">ננה</option>
+              <option value="shared">משותף</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>מטרה / בית עסק</label>
+          <input id="finPurposeInput" type="text" required placeholder="למשל: רמי לוי / דלק / מסעדה" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>תאריך</label>
+            <input id="finDateInput" type="date" required />
+          </div>
+          <div class="field">
+            <label>שעה</label>
+            <input id="finTimeInput" type="time" />
+          </div>
+        </div>
+        <div id="finRawTextWrap" class="field hidden">
+          <label>טקסט ההתראה המקורי</label>
+          <div id="finRawTextBox" class="fin-raw-box"></div>
+        </div>
+        <div class="fin-modal-actions">
+          <button type="submit" class="primary-pill" style="flex:1;">💾 שמור</button>
+          <button type="button" id="btnFinDelete" class="ghost-pill fin-del-btn hidden">🗑️ מחק</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- FINANCE AUTO-SETUP MODAL -->
+  <div id="financeAutoSetupModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-fin-auto></div>
+    <div class="modal-content fin-setup-modal">
+      <div class="modal-header">
+        <div class="modal-title">⚡ חיבור אוטומטי מהתראות קנייה</div>
+        <button type="button" class="icon-btn" data-close-fin-auto>✕</button>
+      </div>
+      <div class="fin-setup-body">
+        <p class="fin-setup-intro">
+          כך כל קנייה (Google Wallet, Max, כאל, ישראכרט, Bit, PayBox ובנקים) תיכנס לכאן <strong>אוטומטית 24/7</strong> בלי סיסמאות בנק ובלי להזין ידנית:
+        </p>
+
+        <ol class="fin-setup-steps">
+          <li>התקן מהחנות את <strong>MacroDroid</strong> (חינמי) בגלקסי ואשר לו גישה להתראות.</li>
+          <li>צור מאקרו חדש ⬅️ <strong>Trigger</strong>: <code>Notification Received</code> ⬅️ בחר את אפליקציות התשלום שלך (Google Wallet, Max, Cal, Isracard, Bit, PayBox).</li>
+          <li>הוסף <strong>Action</strong>: <code>HTTP Request</code> ⬅️ שיטה <strong>POST</strong> ⬅️ הדבק את הכתובת:</li>
+        </ol>
+
+        <div class="fin-copy-row">
+          <input id="finWebhookUrl" type="text" readonly dir="ltr" class="fin-mono-input" />
+          <button type="button" id="btnCopyFinUrl" class="primary-pill small">העתק</button>
+        </div>
+
+        <div class="fin-setup-label">ב-Content Type בחר <code>application/json</code> והדבק ב-Body:</div>
+        <div class="fin-copy-col">
+          <textarea id="finMacroJson" rows="5" readonly dir="ltr" class="fin-mono-area"></textarea>
+          <button type="button" id="btnCopyFinJson" class="ghost-pill small">📋 העתק JSON</button>
+        </div>
+
+        <div class="fin-test-box">
+          <div class="fin-setup-label">🧪 בדוק עכשיו פענוח של התראה לדוגמה:</div>
+          <div class="fin-copy-row">
+            <input id="finTestInput" type="text" placeholder='למשל: בוצעה עסקה בסך 84.50 ₪ ברמי לוי' />
+            <button type="button" id="btnRunFinTest" class="primary-pill small">בדוק</button>
+          </div>
+          <div id="finTestResult" class="fin-test-result hidden"></div>
+        </div>
+      </div>
     </div>
   </div>
 
