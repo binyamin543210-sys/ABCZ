@@ -1,4 +1,4 @@
-﻿// BNAPP V3.5.2 – לוגיקה ראשית
+// BNAPP V3.5.2 – לוגיקה ראשית
 // דורש:
 // - firebase-config.js (db)
 // - Chart.js (global Chart)
@@ -9485,7 +9485,7 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       completedToday.push(item);
     } else {
       uncompletedToday.push(item);
-      if (!ev.reviewIgnored) {
+      if (!ev.reviewIgnored && !isSummaryIgnoredLocal(dateKey, id)) {
         reviewQueueToday.push(item);
       }
     }
@@ -9611,6 +9611,23 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
   `;
 }
 
+function isSummaryIgnoredLocal(dateKey, id) {
+  try {
+    const m = JSON.parse(localStorage.getItem("bnapp_summary_ignored") || "{}");
+    return !!m[`${dateKey}/${id}`];
+  } catch { return false; }
+}
+
+function markSummaryIgnoredLocal(dateKey, id) {
+  try {
+    const m = JSON.parse(localStorage.getItem("bnapp_summary_ignored") || "{}");
+    m[`${dateKey}/${id}`] = Date.now();
+    const keys = Object.keys(m);
+    if (keys.length > 500) keys.sort((a, b) => m[a] - m[b]).slice(0, keys.length - 500).forEach((k) => delete m[k]);
+    localStorage.setItem("bnapp_summary_ignored", JSON.stringify(m));
+  } catch {}
+}
+
 function toggleDailySummaryStepDatePicker() {
   const row = el("summaryStepDatePickerRow");
   if (!row) return;
@@ -9656,7 +9673,7 @@ async function handleDailySummaryStepAction(dateKey, id, action) {
 
   if (action === "ignore") {
     state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
-    ev.reviewIgnored = true;
+    ev.reviewIgnored = true; markSummaryIgnoredLocal(dateKey, id);
     try {
       await update(ref(db, `events/${dateKey}/${id}`), { reviewIgnored: true });
     } catch {}
