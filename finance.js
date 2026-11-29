@@ -196,10 +196,21 @@
       });
   }
 
-  function summarize(from, to) {
-    const items = listInRange(from, to);
+  function resolveOwnerScope(ownerFilter) {
+    if (!ownerFilter || ownerFilter === "all") return "all";
+    if (ownerFilter === "mine") return getActiveUser();
+    if (ownerFilter === "binyamin" || ownerFilter === "nana" || ownerFilter === "shared") return ownerFilter;
+    return "all";
+  }
+
+  function summarize(from, to, ownerFilter = "all") {
+    const scope = resolveOwnerScope(ownerFilter);
+    const items = listInRange(from, to).filter((it) => {
+      if (scope === "all") return true;
+      return (it.owner || "binyamin") === scope;
+    });
     const out = {
-      from, to, items, count: items.length, total: 0, foreign: {},
+      from, to, scope, items, count: items.length, total: 0, foreign: {},
       byOwner: { binyamin: { total: 0, count: 0 }, nana: { total: 0, count: 0 }, shared: { total: 0, count: 0 } },
       byCat: []
     };
@@ -229,8 +240,8 @@
     return parts.length ? `+ ${parts.join(" + ")}` : "";
   }
 
-  function openAttrs(from, to, cat) {
-    return `data-fin-open="1" data-from="${escapeHtml(from)}" data-to="${escapeHtml(to)}"${cat ? ` data-cat="${escapeHtml(cat)}"` : ""}`;
+  function openAttrs(from, to, cat, ownerScope = "all") {
+    return `data-fin-open="1" data-from="${escapeHtml(from)}" data-to="${escapeHtml(to)}"${cat ? ` data-cat="${escapeHtml(cat)}"` : ""}${ownerScope && ownerScope !== "all" ? ` data-owner="${escapeHtml(ownerScope)}"` : ""}`;
   }
 
   function barRow(icon, label, amount, count, pct, color, attrs) {
@@ -246,32 +257,38 @@
   }
 
   // תוכן לשונית "כספים" במסך הסטטיסטיקות (סכום כולל ← לפי משתמש ← לפי נושא ← פירוט מלא)
-  function statsMoneyHtml(from, to) {
-    const s = summarize(from, to);
+  function statsMoneyHtml(from, to, ownerFilter = "all") {
+    const s = summarize(from, to, ownerFilter);
+    const scope = s.scope;
     const extra = foreignText(s.foreign);
-    const summaryHtml = `<span>💰 סה״כ הוצאות • ${s.count} קניות</span><strong dir="ltr">${escapeHtml(formatAmount(s.total, "ILS"))}${extra ? " " + escapeHtml(extra) : ""}</strong>`;
+    const titlePrefix = scope === "all" ? "💰 סה״כ הוצאות" : `💰 הוצאות ${ownerLabel(scope)}`;
+    const summaryHtml = `<span>${escapeHtml(titlePrefix)} • ${s.count} קניות</span><strong dir="ltr">${escapeHtml(formatAmount(s.total, "ILS"))}${extra ? " " + escapeHtml(extra) : ""}</strong>`;
 
     if (!s.count) {
-      return { summaryHtml, listHtml: `<div class="stv-empty">אין הוצאות בתקופה זו 🎉</div>` };
+      const emptyWho = scope === "all" ? "" : ` עבור ${ownerLabel(scope)}`;
+      return { summaryHtml, listHtml: `<div class="stv-empty">אין הוצאות${escapeHtml(emptyWho)} בתקופה זו 🎉</div>` };
     }
 
-    const owners = [
-      ["binyamin", "👤", "בנימין", "#38bdf8"],
-      ["nana", "👤", "ננה", "#f472b6"],
-      ["shared", "👥", "משותף", "#fbbf24"]
-    ];
-    let html = `<div class="fin-stat-title">👥 לפי משתמש</div>`;
-    owners.forEach(([k, ic, name, color]) => {
-      const o = s.byOwner[k];
-      html += barRow(ic, name, o.total, o.count, s.total ? (o.total / s.total) * 100 : 0, color, "");
-    });
+    let html = "";
+    if (scope === "all") {
+      const owners = [
+        ["binyamin", "👤", "בנימין", "#38bdf8"],
+        ["nana", "👤", "ננה", "#f472b6"],
+        ["shared", "👥", "משותף", "#fbbf24"]
+      ];
+      html += `<div class="fin-stat-title">👥 לפי משתמש</div>`;
+      owners.forEach(([k, ic, name, color]) => {
+        const o = s.byOwner[k];
+        html += barRow(ic, name, o.total, o.count, s.total ? (o.total / s.total) * 100 : 0, color, openAttrs(from, to, "", k));
+      });
+    }
 
     html += `<div class="fin-stat-title">🏷️ לפי נושא <small>(לחץ לפירוט)</small></div>`;
     s.byCat.forEach((c) => {
-      html += barRow(c.icon, c.label, c.total, c.count, s.total ? (c.total / s.total) * 100 : 0, c.color, openAttrs(from, to, c.key));
+      html += barRow(c.icon, c.label, c.total, c.count, s.total ? (c.total / s.total) * 100 : 0, c.color, openAttrs(from, to, c.key, scope));
     });
 
-    html += `<button type="button" class="fin-full-btn" ${openAttrs(from, to, "")}>📋 פירוט מלא (${s.count})</button>`;
+    html += `<button type="button" class="fin-full-btn" ${openAttrs(from, to, "", scope)}>📋 פירוט מלא (${s.count})</button>`;
     return { summaryHtml, listHtml: html };
   }
 
@@ -307,11 +324,11 @@
   // -------------------------
   const detail = { from: null, to: null, cat: "", owner: "all" };
 
-  function openDetail(from, to, cat) {
+  function openDetail(from, to, cat, owner = "all") {
     detail.from = from;
     detail.to = to;
     detail.cat = cat || "";
-    detail.owner = "all";
+    detail.owner = owner || "all";
     renderDetail();
     el("financeDetailSheet")?.classList.remove("hidden");
   }
@@ -1191,7 +1208,7 @@
       if (!t || !t.closest) return;
       const opener = t.closest("[data-fin-open]");
       if (opener) {
-        openDetail(opener.dataset.from, opener.dataset.to, opener.dataset.cat || "");
+        openDetail(opener.dataset.from, opener.dataset.to, opener.dataset.cat || "", opener.dataset.owner || "all");
         return;
       }
       if (t.closest("[data-close-fin-detail]")) {

@@ -7413,6 +7413,18 @@ function isEventRelevantForUser(ev, user) {
   return owner === user;
 }
 
+function isEventRelevantForStats(ev, user) {
+  if (!ev) return false;
+  const owner = ev.owner || "shared";
+  const sf = state.ui?.statsOwnerFilter;
+  if (sf === "binyamin") return owner === "binyamin";
+  if (sf === "nana") return owner === "nana";
+  if (sf === "shared") return owner === "shared";
+  if (sf === "mine") return owner === user;
+  if (sf === "all") return true;
+  return isEventRelevantForUser(ev, user);
+}
+
 function getEffectiveDurationMinutes(ev) {
   if (!ev) return 60;
   if (ev.startTime && ev.endTime) {
@@ -7518,13 +7530,13 @@ function computeStatsForDatesList(dates, user) {
     const dk = dateKeyFromDate(date);
     const dayEventsObj = state.cache.events?.[dk] || {};
     Object.values(dayEventsObj).forEach((ev) => {
-      if (!ev || isDefaultEvent(ev) || !isEventRelevantForUser(ev, user)) return;
+      if (!ev || isDefaultEvent(ev) || !isEventRelevantForStats(ev, user)) return;
       if (!isRoutineStatEvent(ev) && !ev.completed && !ev.completedAt) return;
       allCompletedTitles.push(ev.title || "");
     });
   });
   Object.values(undatedEvents).forEach((ev) => {
-    if (!ev || (!ev.completed && !ev.completedAt) || !isEventRelevantForUser(ev, user)) return;
+    if (!ev || (!ev.completed && !ev.completedAt) || !isEventRelevantForStats(ev, user)) return;
     allCompletedTitles.push(ev.title || "");
   });
 
@@ -7655,7 +7667,7 @@ function computeStatsForDatesList(dates, user) {
       const travelEvents = [];
       const physicalBusy = new Uint8Array(1440);
       dayItems.forEach((ev) => {
-        if (!ev || !ev.startTime || isDefaultEvent(ev) || !isEventRelevantForUser(ev, user)) return;
+        if (!ev || !ev.startTime || isDefaultEvent(ev) || !isEventRelevantForStats(ev, user)) return;
         if (ev.dateKey && ev.dateKey !== "undated" && shouldSuppressEventOnDate(ev, ev.dateKey)) return;
         if (!(ev.completed || ev.completedAt)) return;
         let d = getEffectiveDurationMinutes(ev);
@@ -7847,7 +7859,7 @@ function getCategorizedStatsItems(dates, user) {
 
     Object.entries(dayEvents).forEach(([id, ev]) => {
       if (!ev) return;
-      if (!isEventRelevantForUser(ev, user)) return;
+      if (!isEventRelevantForStats(ev, user)) return;
       if (isRoutineStatEvent(ev)) return;
 
       // אם זה אב של סדרה חוזרת ויש לו מופע באותו יום (או שהיום הוחרג), נדלג על האב כדי לא לספור פעמיים
@@ -10066,6 +10078,9 @@ if (userSel) {
 
   userSel.onchange = () => {
     state.currentUser = userSel.value || "binyamin";
+    if (state.ui) {
+      state.ui.statsOwnerFilter = state.currentUser;
+    }
 
     // 🔥 שמירה קבועה
     localStorage.setItem("bnapp_currentUser", state.currentUser);

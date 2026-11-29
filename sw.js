@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-9-finance-stats';
+const CACHE_NAME = 'bnapp-v4-9-10-stats-fix';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;

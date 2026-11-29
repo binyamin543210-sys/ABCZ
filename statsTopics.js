@@ -190,6 +190,12 @@
     const items = []; // { ev, id, dk, routine }
 
     const passOwner = (ev, dk) => {
+      const o = (ev && ev.owner) || "shared";
+      if (filter === "binyamin") return o === "binyamin";
+      if (filter === "nana") return o === "nana";
+      if (filter === "shared") return o === "shared";
+      if (filter === "mine") return o === user;
+      if (filter === "all") return true;
       try { return matchesQuickOwnerFilter(ev, filter, dk); } catch { return true; }
     };
 
@@ -300,8 +306,12 @@
     return { total, topics: topicList, tasks: taskList };
   }
 
+  function getStatsOwnerFilter() {
+    return (state.ui && state.ui.statsOwnerFilter) || (state.ui && state.ui.calendarOwnerFilter) || "all";
+  }
+
   function getResult(range) {
-    const filter = (state.ui && state.ui.calendarOwnerFilter) || "all";
+    const filter = getStatsOwnerFilter();
     const key = [ui.period, ui.cal, range.start, range.end, filter, state.currentUser, ui.version].join("|");
     if (ui.cache.has(key)) return ui.cache.get(key);
     let res;
@@ -388,7 +398,7 @@
     const sec = $("statsSection");
     if (!sec) return;
     const range = currentRange();
-    const filter = (state.ui && state.ui.calendarOwnerFilter) || "all";
+    const filter = getStatsOwnerFilter();
     const topics = ui.view === "topics";
     const mark = (attr, val) => sec.querySelectorAll(`[${attr}]`).forEach((b) => b.classList.toggle("active", b.getAttribute(attr) === val));
     mark("data-stv-view", ui.view);
@@ -398,7 +408,14 @@
     const lbl = $("stvRangeLabel");
     if (lbl) lbl.textContent = labelFor(range);
     const ownBtn = $("stvOwnerBtn");
-    if (ownBtn) ownBtn.textContent = filter === "mine" ? "👤 שלי" : filter === "shared" ? "👥 משותף" : "👤 הכל";
+    if (ownBtn) {
+      ownBtn.textContent =
+        filter === "binyamin" ? "👤 בנימין" :
+        filter === "nana" ? "👤 ננה" :
+        filter === "shared" ? "👥 משותף" :
+        filter === "mine" ? (state.currentUser === "nana" ? "👤 ננה" : state.currentUser === "shared" ? "👥 משותף" : "👤 בנימין") :
+        "👥 הכל";
+    }
     const calBtn = $("stvCalToggle");
     if (calBtn) {
       calBtn.classList.toggle("hidden", !(ui.period === "month" || ui.period === "year"));
@@ -523,7 +540,7 @@
         return;
       }
       const range = currentRange();
-      const r = fin.statsMoneyHtml(range.start, range.end);
+      const r = fin.statsMoneyHtml(range.start, range.end, getStatsOwnerFilter());
       sum.innerHTML = r.summaryHtml;
       list.innerHTML = r.listHtml;
     } catch (e) {
@@ -544,14 +561,16 @@
     if (wasHidden) e.classList.remove("hidden");
   }
   function cycleOwner() {
-    const order = ["all", "mine", "shared"];
-    const cur = (state.ui && state.ui.calendarOwnerFilter) || "all";
+    const order = ["all", "binyamin", "nana", "shared"];
+    const curRaw = getStatsOwnerFilter();
+    const cur = curRaw === "mine" ? (state.currentUser || "binyamin") : curRaw;
     const next = order[(Math.max(0, order.indexOf(cur)) + 1) % order.length];
-    const real = document.querySelector(`#calendarOwnerFilter [data-owner-filter="${next}"]`);
-    if (real) real.click();
-    else { try { state.ui.calendarOwnerFilter = next; } catch {} }
-    renderControls();
-    if (ui.view === "topics") renderList();
+    try {
+      if (!state.ui) state.ui = {};
+      state.ui.statsOwnerFilter = next;
+    } catch {}
+    ui.version++;
+    refresh();
   }
   function quickRange(k) {
     const today = todayKey();
