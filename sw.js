@@ -1,4 +1,4 @@
-﻿importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js");
 
 firebase.initializeApp({
@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-3-header-summary';
+const CACHE_NAME = 'bnapp-v4-9-4-ignore-session';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -84,8 +84,8 @@ self.addEventListener('fetch', (event) => {
 // ===============================
 async function showSwReminderNotification(key, title, body, soundMode = 'ring', snoozeMinsOverride = null) {
   if (soundMode === 'silent') return;
-  const notifTitle = title || "⏰ תזכורת BNAPP";
-  const notifBody = body || "הגיע זמן התזכורת שהגדרת";
+  const notifTitle = title || "? ?????? BNAPP";
+  const notifBody = body || "???? ??? ??????? ??????";
   const tag = key ? `bnapp-rem-${key}` : `bnapp-rem-${Date.now()}`;
   const snoozeMins = Number(snoozeMinsOverride || swSnoozeMinutes || 10);
 
@@ -100,8 +100,8 @@ async function showSwReminderNotification(key, title, body, soundMode = 'ring', 
       renotify: true,
       tag,
       actions: [
-        { action: 'mute', title: '🔇 השתק' },
-        { action: 'snooze', title: `😴 נודניק (${snoozeMins} דק׳)` }
+        { action: 'mute', title: '?? ????' },
+        { action: 'snooze', title: `?? ?????? (${snoozeMins} ???)` }
       ],
       data: {
         url: "./",
@@ -206,8 +206,8 @@ self.addEventListener("push", (event) => {
 
   const notif = data.notification || {};
   const d = data.data || {};
-  const title = notif.title || d.title || data.title || "⏰ BNAPP – תזכורת";
-  const body = notif.body || d.body || data.body || "יש תזכורת חדשה";
+  const title = notif.title || d.title || data.title || "? BNAPP � ??????";
+  const body = notif.body || d.body || data.body || "?? ?????? ????";
   const snoozeMins = Number(d.snoozeMinutes || swSnoozeMinutes || 10);
 
   event.waitUntil(
@@ -218,8 +218,8 @@ self.addEventListener("push", (event) => {
       vibrate: [400, 150, 400, 150, 600],
       requireInteraction: true,
       actions: [
-        { action: 'mute', title: '🔇 השתק' },
-        { action: 'snooze', title: `😴 נודניק (${snoozeMins} דק׳)` }
+        { action: 'mute', title: '?? ????' },
+        { action: 'snooze', title: `?? ?????? (${snoozeMins} ???)` }
       ],
       data: {
         url: d.url || data.url || "./",
@@ -237,8 +237,8 @@ self.addEventListener("notificationclick", (event) => {
   const targetUrl = typeof notifData === 'string' ? notifData : (notifData.url || "./");
   const snoozeMins = Number((typeof notifData === 'object' && notifData.snoozeMinutes) || swSnoozeMinutes || 10);
   const key = (typeof notifData === 'object' && notifData.key) || `snooze_${Date.now()}`;
-  const title = (typeof notifData === 'object' && notifData.title) || event.notification.title || "⏰ תזכורת BNAPP";
-  const body = (typeof notifData === 'object' && notifData.body) || event.notification.body || "הגיע זמן התזכורת";
+  const title = (typeof notifData === 'object' && notifData.title) || event.notification.title || "? ?????? BNAPP";
+  const body = (typeof notifData === 'object' && notifData.body) || event.notification.body || "???? ??? ???????";
   const soundMode = (typeof notifData === 'object' && notifData.soundMode) || 'ring';
 
   event.notification.close();
@@ -246,19 +246,19 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
-    // תמיד משתיקים את הצלצול הפעיל בלחיצה על ההתראה או כפתוריה
+    // ???? ??????? ?? ?????? ????? ?????? ?? ?????? ?? ???????
     for (const client of windowClients) {
       try {
         client.postMessage({ type: 'MUTE_ALARM_NOW' });
       } catch (e) {}
     }
 
-    // לחיצה על "🔇 השתק" -> משתיקה מיד מבלי להיכנס לאפליקציה!
+    // ????? ?? "?? ????" -> ?????? ??? ???? ?????? ?????????!
     if (event.action === 'mute') {
       return;
     }
 
-    // לחיצה על "😴 נודניק" -> מתזמנת נודניק לפי זמן ברירת המחדל מבלי להיכנס לאפליקציה!
+    // ????? ?? "?? ??????" -> ?????? ?????? ??? ??? ????? ????? ???? ?????? ?????????!
     if (event.action === 'snooze') {
       const snoozeTargetTs = Date.now() + snoozeMins * 60 * 1000;
       for (const client of windowClients) {
@@ -277,7 +277,7 @@ self.addEventListener("notificationclick", (event) => {
       return;
     }
 
-    // לחיצה על גוף ההתראה עצמה -> פותחת את האפליקציה
+    // ????? ?? ??? ?????? ???? -> ????? ?? ?????????
     if (windowClients.length > 0) {
       const client = windowClients[0];
       if ('focus' in client) await client.focus();

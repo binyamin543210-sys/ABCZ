@@ -9428,6 +9428,7 @@ function openDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
 
   // איפוס מונה ההתקדמות בכל פתיחה חדשה של הסיכום היומי
   state.ui._summaryWizardHandled = 0;
+  state.ui._summaryIgnoredSession = new Set();
 
   const closeSummary = () => modal.classList.add("hidden");
   qsa("[data-close-daily-summary], [data-close-summary], .modal-header .icon-btn", modal).forEach((b) => {
@@ -9485,7 +9486,7 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       completedToday.push(item);
     } else {
       uncompletedToday.push(item);
-      if (!ev.reviewIgnored && !isSummaryIgnoredLocal(dateKey, id)) {
+      if (!state.ui._summaryIgnoredSession?.has(`${dateKey}/${id}`)) {
         reviewQueueToday.push(item);
       }
     }
@@ -9673,9 +9674,9 @@ async function handleDailySummaryStepAction(dateKey, id, action) {
 
   if (action === "ignore") {
     state.ui._summaryWizardHandled = Number(state.ui._summaryWizardHandled || 0) + 1;
-    ev.reviewIgnored = true; markSummaryIgnoredLocal(dateKey, id);
+    if (!state.ui._summaryIgnoredSession) state.ui._summaryIgnoredSession = new Set(); state.ui._summaryIgnoredSession.add(`${dateKey}/${id}`); /* התעלמות זמנית לסשן בלבד */
     try {
-      await update(ref(db, `events/${dateKey}/${id}`), { reviewIgnored: true });
+      /* אין שמירה בענן – התעלמות זמנית בלבד */
     } catch {}
     showToast("🙈 התעלמנו ועברנו למשימה הבאה");
     renderDailySummaryModal(dateKey);
