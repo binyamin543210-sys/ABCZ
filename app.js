@@ -9615,6 +9615,9 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       `).join("")
     : `<div class="goal-mini-empty">עדיין לא סומנו משימות שבוצעו היום</div>`;
 
+  let finCardHtml = "";
+  try { finCardHtml = window.BNAPPFinance?.dailyCardHtml?.(dateKey) || ""; } catch (e) { console.warn("finance daily card error", e); }
+
   body.innerHTML = `
     <div class="daily-summary-score-card">
       <div>
@@ -9623,6 +9626,8 @@ function renderDailySummaryModal(dateKey = dateKeyFromDate(new Date())) {
       </div>
       <div class="daily-summary-score-badge">${scorePct}%</div>
     </div>
+
+    ${finCardHtml}
 
     <div class="daily-summary-section">
       <div class="daily-summary-sec-title">⏳ משימות שלא נעשו היום – מעבר אחת-אחת (${reviewQueueToday.length}):</div>

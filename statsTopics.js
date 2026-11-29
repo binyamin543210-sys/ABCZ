@@ -397,6 +397,8 @@
     mark("data-stv-owner", filter);
     const lbl = $("stvRangeLabel");
     if (lbl) lbl.textContent = labelFor(range);
+    const ownBtn = $("stvOwnerBtn");
+    if (ownBtn) ownBtn.textContent = filter === "mine" ? "👤 שלי" : filter === "shared" ? "👥 משותף" : "👤 הכל";
     const calBtn = $("stvCalToggle");
     if (calBtn) {
       calBtn.classList.toggle("hidden", !(ui.period === "month" || ui.period === "year"));
@@ -504,14 +506,68 @@
     try { if (ui.period !== "custom") pushRangeToInputs(currentRange()); } catch {}
     renderControls();
     if (ui.view === "topics") renderList();
+    else if (ui.view === "money") renderMoney();
     else { try { if (typeof updateStats === "function") updateStats(); } catch (e) { console.warn(e); } }
+  }
+
+  /* ---------- כספים: סכום כולל ← לפי משתמש ← לפי נושא ← פירוט מלא ---------- */
+  function renderMoney() {
+    try {
+      const sum = $("stvSummary");
+      const list = $("stvList");
+      if (!sum || !list) return;
+      const fin = window.BNAPPFinance;
+      if (!fin || typeof fin.statsMoneyHtml !== "function") {
+        sum.innerHTML = "";
+        list.innerHTML = '<div class="stv-empty">מודול הכספים עדיין נטען…</div>';
+        return;
+      }
+      const range = currentRange();
+      const r = fin.statsMoneyHtml(range.start, range.end);
+      sum.innerHTML = r.summaryHtml;
+      list.innerHTML = r.listHtml;
+    } catch (e) {
+      console.warn("statsTopics money render error:", e);
+    }
+  }
+  function refreshMoney() { if (ui.ready && ui.view === "money") renderMoney(); }
+
+  /* ---------- תפריטים צפים (תקופה / עוד) ---------- */
+  function closePops() {
+    ["stvPeriodPop", "stvMorePop"].forEach((id) => { const e = $(id); if (e) e.classList.add("hidden"); });
+  }
+  function togglePop(id) {
+    const e = $(id);
+    if (!e) return;
+    const wasHidden = e.classList.contains("hidden");
+    closePops();
+    if (wasHidden) e.classList.remove("hidden");
+  }
+  function cycleOwner() {
+    const order = ["all", "mine", "shared"];
+    const cur = (state.ui && state.ui.calendarOwnerFilter) || "all";
+    const next = order[(Math.max(0, order.indexOf(cur)) + 1) % order.length];
+    const real = document.querySelector(`#calendarOwnerFilter [data-owner-filter="${next}"]`);
+    if (real) real.click();
+    else { try { state.ui.calendarOwnerFilter = next; } catch {} }
+    renderControls();
+    if (ui.view === "topics") renderList();
+  }
+  function quickRange(k) {
+    const today = todayKey();
+    if (k === "yesterday") { ui.period = "day"; ui.refKey = addDays(today, -1); }
+    else if (k === "lastweek") { ui.period = "week"; ui.refKey = addDays(today, -7); }
+    else if (k === "lastmonth") { ui.period = "month"; ui.refKey = addDays(buildRange("month", ui.cal, today).start, -1); }
+    else return;
+    savePrefs();
+    refresh();
   }
 
   function setView(view) {
     const section = $("statsSection");
     if (!section) return;
-    ui.view = view === "topics" ? "topics" : "general";
-    section.classList.toggle("stats-topics-mode", ui.view === "topics");
+    ui.view = view === "topics" ? "topics" : view === "money" ? "money" : "general";
+    section.classList.toggle("stats-topics-mode", ui.view !== "general");
     closeSheet();
     refresh();
     if (ui.view === "general") {
@@ -535,6 +591,13 @@
 
     sec.addEventListener("click", (e) => {
       const t = e.target;
+      const popBtn = t.closest("#stvPeriodPop button, #stvMorePop button");
+      if (popBtn && popBtn.id !== "stvCalToggle") setTimeout(closePops, 0);
+      if (t.closest("#stvRangeLabel")) { togglePop("stvPeriodPop"); return; }
+      if (t.closest("#stvMoreBtn")) { togglePop("stvMorePop"); return; }
+      if (t.closest("#stvOwnerBtn")) { cycleOwner(); return; }
+      const qk = t.closest("[data-stv-quick]");
+      if (qk) { quickRange(qk.dataset.stvQuick); return; }
       const v = t.closest("[data-stv-view]");
       if (v) return setView(v.dataset.stvView);
       const p = t.closest("[data-stv-period]");
@@ -590,6 +653,10 @@
       if (row) openSheet(row.dataset.stvKind, Number(row.dataset.stvIdx));
     });
 
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#stvPeriodPop, #stvMorePop, #stvRangeLabel, #stvMoreBtn")) closePops();
+    });
+
     const search = $("stvSearch");
     if (search) search.addEventListener("input", () => { ui.search = search.value || ""; renderList(); });
 
@@ -601,6 +668,7 @@
 
   // נקרא בתחילת updateStats() בכל שינוי נתונים/טווח: מסנכרן טווח, מבטל מטמון ומרענן
   window.BNStatsTopics = {
+    refreshMoney,
     onDataChanged() {
       ui.version++;
       try {
@@ -610,6 +678,7 @@
       } catch {}
       renderControls();
       renderList();
+      if (ui.view === "money") renderMoney();
     },
     _compute: (period, cal, refKey, filter) => compute(buildRange(period, cal, refKey), filter || "all")
   };

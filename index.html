@@ -204,32 +204,41 @@
 
       <section id="statsSection" class="screen">
         <div id="statsTopBar" class="stats-topbar">
+          <div class="stv-nav">
+            <button type="button" id="stvPrev" class="stv-btn stv-arrow" aria-label="הקודם">›</button>
+            <button type="button" id="stvRangeLabel" class="stv-btn stv-range-label" aria-label="בחירת תקופה"></button>
+            <button type="button" id="stvNext" class="stv-btn stv-arrow" aria-label="הבא">‹</button>
+            <button type="button" id="stvOwnerBtn" class="stv-btn stv-mini" aria-label="סינון משתמש">👤 הכל</button>
+            <button type="button" id="stvMoreBtn" class="stv-btn stv-arrow" aria-label="עוד אפשרויות">⋯</button>
+          </div>
           <div class="stv-views">
             <button type="button" class="stv-btn" data-stv-view="general">📊 סקירה</button>
             <button type="button" class="stv-btn" data-stv-view="topics">🏷️ לפי נושא</button>
-            <button type="button" class="stv-btn stv-daily-summary-btn" id="stvDailySummary" title="פתיחת סיכום יומי">🌙 סיכום יומי</button>
-            <button type="button" class="stv-btn stv-goals" id="stvGoals" aria-label="מטרות" title="מטרות שבועיות">🎯</button>
+            <button type="button" class="stv-btn" data-stv-view="money">💰 כספים</button>
           </div>
-          <div class="stv-periods">
-            <button type="button" class="stv-btn" data-stv-period="day">יום</button>
-            <button type="button" class="stv-btn" data-stv-period="week">שבוע</button>
-            <button type="button" class="stv-btn" data-stv-period="month">חודש</button>
-            <button type="button" class="stv-btn" data-stv-period="year">שנה</button>
-            <button type="button" class="stv-btn" data-stv-period="custom">טווח</button>
+          <div id="stvPeriodPop" class="stv-pop hidden">
+            <div class="stv-pop-grid">
+              <button type="button" class="stv-btn" data-stv-period="day">יום</button>
+              <button type="button" class="stv-btn" data-stv-period="week">שבוע</button>
+              <button type="button" class="stv-btn" data-stv-period="month">חודש</button>
+              <button type="button" class="stv-btn" data-stv-period="year">שנה</button>
+              <button type="button" class="stv-btn" data-stv-period="custom">📅 טווח תאריכים</button>
+              <button type="button" id="stvToday" class="stv-btn">היום</button>
+            </div>
+            <div class="stv-pop-grid">
+              <button type="button" class="stv-btn" data-stv-quick="yesterday">אתמול</button>
+              <button type="button" class="stv-btn" data-stv-quick="lastweek">שבוע שעבר</button>
+              <button type="button" class="stv-btn" data-stv-quick="lastmonth">חודש שעבר</button>
+            </div>
+            <button type="button" id="stvCalToggle" class="stv-btn hidden"></button>
           </div>
-          <div class="stv-nav">
-            <button type="button" id="stvPrev" class="stv-btn stv-arrow" aria-label="הקודם">›</button>
-            <div id="stvRangeLabel" class="stv-range-label"></div>
-            <button type="button" id="stvNext" class="stv-btn stv-arrow" aria-label="הבא">‹</button>
-            <button type="button" id="stvCalToggle" class="stv-btn stv-mini hidden"></button>
-            <button type="button" id="stvToday" class="stv-btn stv-mini">היום</button>
+          <div id="stvMorePop" class="stv-pop hidden">
+            <div class="stv-pop-grid">
+              <button type="button" class="stv-btn stv-daily-summary-btn" id="stvDailySummary" title="פתיחת סיכום יומי">🌙 סיכום יומי</button>
+              <button type="button" class="stv-btn stv-goals" id="stvGoals" title="מטרות שבועיות">🎯 מטרות</button>
+            </div>
           </div>
           <div id="stvTopicsBar" class="stv-filters hidden">
-            <div class="stv-group">
-              <button type="button" class="stv-btn" data-stv-owner="all">הכל</button>
-              <button type="button" class="stv-btn" data-stv-owner="mine">הלוח שלי</button>
-              <button type="button" class="stv-btn" data-stv-owner="shared">משותף</button>
-            </div>
             <div class="stv-group">
               <button type="button" class="stv-btn" data-stv-mode="topics">נושאים</button>
               <button type="button" class="stv-btn" data-stv-mode="tasks">משימות</button>
@@ -1204,6 +1213,27 @@
     </div>
   </div>
 
+  <!-- FINANCE DETAIL SHEET (פירוט מלא / לפי נושא) -->
+  <div id="financeDetailSheet" class="modal hidden">
+    <div class="modal-backdrop" data-close-fin-detail></div>
+    <div class="modal-content fin-detail-sheet">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="finDetailTitle">📋 פירוט הוצאות</div>
+          <div class="modal-subtitle" id="finDetailSub"></div>
+        </div>
+        <button type="button" class="icon-btn" data-close-fin-detail>✕</button>
+      </div>
+      <div id="finDetailOwners" class="owner-quick-filter fin-detail-owners">
+        <button type="button" data-fin-det-owner="all" class="owner-filter-btn active">הכל</button>
+        <button type="button" data-fin-det-owner="binyamin" class="owner-filter-btn">בנימין</button>
+        <button type="button" data-fin-det-owner="nana" class="owner-filter-btn">ננה</button>
+        <button type="button" data-fin-det-owner="shared" class="owner-filter-btn">משותף</button>
+      </div>
+      <div id="finDetailList" class="fin-detail-list"></div>
+    </div>
+  </div>
+
   <!-- FINANCE EDIT MODAL -->
   <div id="financeEditModal" class="modal hidden">
     <div class="modal-backdrop" data-close-fin-edit></div>
@@ -1230,6 +1260,10 @@
         <div class="field">
           <label>מטרה / בית עסק</label>
           <input id="finPurposeInput" type="text" required placeholder="למשל: רמי לוי / דלק / מסעדה" />
+        </div>
+        <div class="field">
+          <label>נושא</label>
+          <select id="finCategoryInput"></select>
         </div>
         <div class="grid-2">
           <div class="field">

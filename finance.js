@@ -144,6 +144,246 @@
   }
 
   // -------------------------
+  // Categories (auto-detected from merchant; can be overridden per expense)
+  // -------------------------
+  const CATS = [
+    { key: "groceries", icon: "🛒", label: "סופר ומכולת", color: "#22c55e",
+      re: /(רמי\s*לוי|שופרסל|יוחננוף|מגה|ויקטורי|סופר|אושר\s*עד|טיב\s*טעם|חצי\s*חינם|מינימרקט|מכולת|יינות\s*ביתן|קשת\s*טעמים|סיטי\s*מרקט|שוק|shufersal|rami\s*levy|victory|supermarket)/i },
+    { key: "food", icon: "🍽️", label: "אוכל בחוץ", color: "#f97316",
+      re: /(מסעדה|קפה|ארומה|קופי|פיצה|מקדונלד|בורגר|סושי|שווארמה|פלאפל|בייגל|גלידה|וולט|תן\s*ביס|דומינו|פאפא|מאפה|מאפיית|קונדיטוריה|אגדיר|wolt|10bis|cafe|coffee|pizza|restaurant|burger|aroma|mcdonald)/i },
+    { key: "car", icon: "🚗", label: "דלק ורכב", color: "#3b82f6",
+      re: /(דלק|פז|סונול|דור\s*אלון|חניה|פנגו|סלופארק|כביש\s*6|רב[\s-]*קו|רכבת|אגד|מוסך|טסט|ביטוח\s*רכב|gett|uber|paz|sonol|delek|pango|cellopark)/i },
+    { key: "health", icon: "💊", label: "בריאות", color: "#ef4444",
+      re: /(סופר[\s-]*פארם|בית\s*מרקחת|פארם|מכבי|כללית|מאוחדת|לאומית\s*שירותי|רופא|מרפאה|שיניים|אופטיק|super[\s-]*pharm|pharm)/i },
+    { key: "shopping", icon: "🛍️", label: "קניות וביגוד", color: "#a855f7",
+      re: /(קסטרו|זארה|zara|h&m|פוקס|fox|טרמינל|עלי\s*אקספרס|aliexpress|amazon|אמזון|שילב|גולף|איקאה|ikea|הום\s*סנטר|בגדים|נעליים|shein|temu|קניון|אייס|ace\b)/i },
+    { key: "home", icon: "🏠", label: "בית וחשבונות", color: "#14b8a6",
+      re: /(חברת\s*חשמל|חשמל|מים|ארנונה|גז|אינטרנט|סלקום|פרטנר|הוט|בזק|פלאפון|גולן\s*טלקום|נטפליקס|netflix|spotify|ביטוח|שכירות|ועד\s*בית|בית\s*ספר|גן)/i },
+    { key: "fun", icon: "🎉", label: "בילוי", color: "#ec4899",
+      re: /(קולנוע|סינמה|סרט|הצגה|פארק|ג'ימבורי|פאב|מופע|כרטיסים|בולינג|cinema|ticket|escape)/i },
+    { key: "other", icon: "📌", label: "אחר", color: "#94a3b8", re: null }
+  ];
+  const CAT_BY_KEY = {};
+  CATS.forEach((c) => { CAT_BY_KEY[c.key] = c; });
+
+  function categoryOf(item) {
+    if (item && item.category && CAT_BY_KEY[item.category]) return CAT_BY_KEY[item.category];
+    const purpose = String(item?.purpose || "");
+    for (const c of CATS) if (c.re && c.re.test(purpose)) return c;
+    const raw = String(item?.rawText || "");
+    for (const c of CATS) if (c.re && c.re.test(raw)) return c;
+    return CAT_BY_KEY.other;
+  }
+
+  function fmtDM(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || "";
+    const [, m, d] = dateStr.split("-").map(Number);
+    return `${d}/${m}`;
+  }
+
+  function rangeText(from, to) {
+    return from === to ? formatDisplayDate(from) : `${fmtDM(from)} – ${fmtDM(to)}`;
+  }
+
+  function listInRange(from, to) {
+    return Object.values(state.expenses)
+      .filter((it) => it && it.date && it.date >= from && it.date <= to)
+      .sort((a, b) => {
+        const c = String(b.date).localeCompare(String(a.date));
+        if (c) return c;
+        const t = String(b.time || "").localeCompare(String(a.time || ""));
+        return t || Number(b.createdAt || 0) - Number(a.createdAt || 0);
+      });
+  }
+
+  function summarize(from, to) {
+    const items = listInRange(from, to);
+    const out = {
+      from, to, items, count: items.length, total: 0, foreign: {},
+      byOwner: { binyamin: { total: 0, count: 0 }, nana: { total: 0, count: 0 }, shared: { total: 0, count: 0 } },
+      byCat: []
+    };
+    const catMap = {};
+    for (const it of items) {
+      const amt = Number(it.amount) || 0;
+      const cur = it.currency || "ILS";
+      if (cur !== "ILS") {
+        out.foreign[cur] = (out.foreign[cur] || 0) + amt;
+        continue;
+      }
+      out.total += amt;
+      const ow = out.byOwner[it.owner] ? it.owner : "binyamin";
+      out.byOwner[ow].total += amt;
+      out.byOwner[ow].count += 1;
+      const c = categoryOf(it);
+      if (!catMap[c.key]) catMap[c.key] = { key: c.key, icon: c.icon, label: c.label, color: c.color, total: 0, count: 0 };
+      catMap[c.key].total += amt;
+      catMap[c.key].count += 1;
+    }
+    out.byCat = Object.values(catMap).sort((a, b) => b.total - a.total);
+    return out;
+  }
+
+  function foreignText(foreign) {
+    const parts = Object.entries(foreign || {}).map(([c, v]) => formatAmount(v, c));
+    return parts.length ? `+ ${parts.join(" + ")}` : "";
+  }
+
+  function openAttrs(from, to, cat) {
+    return `data-fin-open="1" data-from="${escapeHtml(from)}" data-to="${escapeHtml(to)}"${cat ? ` data-cat="${escapeHtml(cat)}"` : ""}`;
+  }
+
+  function barRow(icon, label, amount, count, pct, color, attrs) {
+    return `
+      <div class="fin-stat-row${attrs ? " clickable" : ""}" ${attrs || ""}>
+        <div class="fin-stat-top">
+          <span class="fin-stat-name">${icon} ${escapeHtml(label)}</span>
+          <span class="fin-stat-count">${count ? count + " קניות" : ""}</span>
+          <span class="fin-stat-amt">${escapeHtml(formatAmount(amount, "ILS"))}</span>
+        </div>
+        <div class="fin-stat-bar"><div class="fin-stat-bar-fill" style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%;background:${color};"></div></div>
+      </div>`;
+  }
+
+  // תוכן לשונית "כספים" במסך הסטטיסטיקות (סכום כולל ← לפי משתמש ← לפי נושא ← פירוט מלא)
+  function statsMoneyHtml(from, to) {
+    const s = summarize(from, to);
+    const extra = foreignText(s.foreign);
+    const summaryHtml = `<span>💰 סה״כ הוצאות • ${s.count} קניות</span><strong dir="ltr">${escapeHtml(formatAmount(s.total, "ILS"))}${extra ? " " + escapeHtml(extra) : ""}</strong>`;
+
+    if (!s.count) {
+      return { summaryHtml, listHtml: `<div class="stv-empty">אין הוצאות בתקופה זו 🎉</div>` };
+    }
+
+    const owners = [
+      ["binyamin", "👤", "בנימין", "#38bdf8"],
+      ["nana", "👤", "ננה", "#f472b6"],
+      ["shared", "👥", "משותף", "#fbbf24"]
+    ];
+    let html = `<div class="fin-stat-title">👥 לפי משתמש</div>`;
+    owners.forEach(([k, ic, name, color]) => {
+      const o = s.byOwner[k];
+      html += barRow(ic, name, o.total, o.count, s.total ? (o.total / s.total) * 100 : 0, color, "");
+    });
+
+    html += `<div class="fin-stat-title">🏷️ לפי נושא <small>(לחץ לפירוט)</small></div>`;
+    s.byCat.forEach((c) => {
+      html += barRow(c.icon, c.label, c.total, c.count, s.total ? (c.total / s.total) * 100 : 0, c.color, openAttrs(from, to, c.key));
+    });
+
+    html += `<button type="button" class="fin-full-btn" ${openAttrs(from, to, "")}>📋 פירוט מלא (${s.count})</button>`;
+    return { summaryHtml, listHtml: html };
+  }
+
+  // כרטיס כספים בסיכום היומי
+  function dailyCardHtml(dateKey) {
+    const s = summarize(dateKey, dateKey);
+    const extra = foreignText(s.foreign);
+    const head = `
+      <div class="fin-day-head">
+        <span>💰 הוצאות היום</span>
+        <strong dir="ltr">${escapeHtml(formatAmount(s.total, "ILS"))}${extra ? " " + escapeHtml(extra) : ""}</strong>
+      </div>`;
+    if (!s.count) {
+      return `<div class="fin-day-card">${head}<div class="fin-day-empty">אין הוצאות היום 🎉</div></div>`;
+    }
+    const users = [["binyamin", "👤 בנימין"], ["nana", "👤 ננה"], ["shared", "👥 משותף"]]
+      .map(([k, label]) => `<div class="fin-day-user"><span>${label}</span><span dir="ltr">${escapeHtml(formatAmount(s.byOwner[k].total, "ILS"))}</span></div>`)
+      .join("");
+    const cats = s.byCat
+      .map((c) => `<span class="fin-day-chip" ${openAttrs(dateKey, dateKey, c.key)}>${c.icon} ${escapeHtml(c.label)} <strong dir="ltr">${escapeHtml(formatAmount(c.total, "ILS"))}</strong></span>`)
+      .join("");
+    return `
+      <div class="fin-day-card">
+        ${head}
+        <div class="fin-day-users">${users}</div>
+        <div class="fin-day-chips">${cats}</div>
+        <button type="button" class="fin-full-btn small" ${openAttrs(dateKey, dateKey, "")}>📋 פירוט מלא (${s.count})</button>
+      </div>`;
+  }
+
+  // -------------------------
+  // Detail sheet (פירוט מלא / לפי נושא) – גלילה פנימית בלבד
+  // -------------------------
+  const detail = { from: null, to: null, cat: "", owner: "all" };
+
+  function openDetail(from, to, cat) {
+    detail.from = from;
+    detail.to = to;
+    detail.cat = cat || "";
+    detail.owner = "all";
+    renderDetail();
+    el("financeDetailSheet")?.classList.remove("hidden");
+  }
+
+  function renderDetail() {
+    const list = el("finDetailList");
+    if (!list || !detail.from) return;
+    const cat = detail.cat ? CAT_BY_KEY[detail.cat] : null;
+
+    const titleEl = el("finDetailTitle");
+    if (titleEl) titleEl.textContent = cat ? `${cat.icon} ${cat.label}` : "📋 פירוט הוצאות";
+
+    el("finDetailOwners")?.querySelectorAll("[data-fin-det-owner]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.finDetOwner === detail.owner);
+    });
+
+    const items = listInRange(detail.from, detail.to).filter((it) => {
+      if (cat && categoryOf(it).key !== cat.key) return false;
+      if (detail.owner !== "all" && (it.owner || "binyamin") !== detail.owner) return false;
+      return true;
+    });
+
+    let total = 0;
+    const foreign = {};
+    items.forEach((it) => {
+      const cur = it.currency || "ILS";
+      if (cur === "ILS") total += Number(it.amount) || 0;
+      else foreign[cur] = (foreign[cur] || 0) + (Number(it.amount) || 0);
+    });
+    const extra = foreignText(foreign);
+    const sub = el("finDetailSub");
+    if (sub) sub.textContent = `${rangeText(detail.from, detail.to)} • ${items.length} קניות • ${formatAmount(total, "ILS")}${extra ? " " + extra : ""}`;
+
+    if (!items.length) {
+      list.innerHTML = `<div class="finance-empty"><div class="finance-empty-title">אין הוצאות להצגה</div></div>`;
+      return;
+    }
+
+    let html = "";
+    let lastDate = "";
+    items.forEach((it) => {
+      if (it.date !== lastDate) {
+        lastDate = it.date;
+        const dayTotal = items
+          .filter((x) => x.date === it.date && (x.currency || "ILS") === "ILS")
+          .reduce((a, x) => a + (Number(x.amount) || 0), 0);
+        html += `<div class="fin-detail-day"><span>📅 ${escapeHtml(formatDisplayDate(it.date))} (${escapeHtml(fmtDM(it.date))})</span><span dir="ltr">${escapeHtml(formatAmount(dayTotal, "ILS"))}</span></div>`;
+      }
+      const c = categoryOf(it);
+      html += `
+        <div class="fin-item" data-fin-id="${escapeHtml(it.id)}">
+          <div class="fin-item-main">
+            <div class="fin-item-purpose">${c.icon} ${escapeHtml(it.purpose)}</div>
+            <div class="fin-item-meta">
+              <span>🕒 ${escapeHtml(it.time || "")}</span>
+              <span class="fin-badge">${escapeHtml(c.label)}</span>
+              <span class="fin-badge fin-badge-owner">${escapeHtml(ownerLabel(it.owner))}</span>
+            </div>
+          </div>
+          <div class="fin-item-amount">${escapeHtml(formatAmount(it.amount, it.currency))}</div>
+        </div>`;
+    });
+    list.innerHTML = html;
+    list.querySelectorAll(".fin-item").forEach((row) => {
+      row.addEventListener("click", () => {
+        const id = row.dataset.finId;
+        if (id && state.expenses[id]) openEditModal(state.expenses[id]);
+      });
+    });
+  }
+
+  // -------------------------
   // Firebase DB Handle
   // -------------------------
   function getDb() {
@@ -236,6 +476,7 @@
       amount: amountNum,
       currency: item.currency || "ILS",
       purpose: String(item.purpose || "קנייה כללית").trim() || "קנייה כללית",
+      category: item.category !== undefined ? String(item.category || "") : String(existing?.category || ""),
       sourceApp: String(item.sourceApp || "ידני").trim(),
       rawText: item.rawText ? String(item.rawText).slice(0, 350) : (existing?.rawText || ""),
       owner: item.owner || existing?.owner || getActiveUser(),
@@ -792,6 +1033,10 @@
 
   function renderAll() {
     renderFinanceScreen();
+    try { window.BNStatsTopics?.refreshMoney?.(); } catch {}
+    try {
+      if (!el("financeDetailSheet")?.classList.contains("hidden")) renderDetail();
+    } catch {}
     try {
       if (window.state?.ui?.openDayKey) {
         renderDaySummary(window.state.ui.openDayKey);
@@ -812,6 +1057,15 @@
     el("finEditTitle").textContent = existing ? "עריכת קנייה" : "הוספת קנייה";
     el("finAmountInput").value = existing ? existing.amount : "";
     el("finPurposeInput").value = existing ? existing.purpose : "";
+    const catSel = el("finCategoryInput");
+    if (catSel) {
+      if (!catSel.options.length) {
+        catSel.innerHTML =
+          `<option value="">🤖 אוטומטי (לפי בית העסק)</option>` +
+          CATS.map((c) => `<option value="${c.key}">${c.icon} ${c.label}</option>`).join("");
+      }
+      catSel.value = existing && existing.category && CAT_BY_KEY[existing.category] ? existing.category : "";
+    }
     el("finDateInput").value = existing ? existing.date : parts.date;
     el("finTimeInput").value = existing ? (existing.time || parts.time) : parts.time;
     el("finOwnerInput").value = existing ? (existing.owner || getActiveUser()) : getActiveUser();
@@ -931,6 +1185,26 @@
       renderFinanceScreen();
     });
 
+    // Detail sheet (פירוט מלא / לפי נושא) – מאזין גלובלי כדי שיעבוד גם מהסטטיסטיקות וגם מהסיכום היומי
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const opener = t.closest("[data-fin-open]");
+      if (opener) {
+        openDetail(opener.dataset.from, opener.dataset.to, opener.dataset.cat || "");
+        return;
+      }
+      if (t.closest("[data-close-fin-detail]")) {
+        el("financeDetailSheet")?.classList.add("hidden");
+        return;
+      }
+      const own = t.closest("[data-fin-det-owner]");
+      if (own) {
+        detail.owner = own.dataset.finDetOwner || "all";
+        renderDetail();
+      }
+    });
+
     el("btnFinAddManual")?.addEventListener("click", () => openEditModal(null));
     el("btnFinAutoSetup")?.addEventListener("click", () => openAutoSetupModal());
 
@@ -954,6 +1228,7 @@
           id: state.editingId || undefined,
           amount,
           purpose: purpose || "קנייה כללית",
+          category: el("finCategoryInput") ? el("finCategoryInput").value : undefined,
           date,
           time,
           owner,
@@ -1054,6 +1329,11 @@
     },
     onUserChange: () => renderAll(),
     renderDaySummary,
+    summarize,
+    categoryOf,
+    openDetail,
+    statsMoneyHtml,
+    dailyCardHtml,
     ingestNotification,
     parsePaymentNotification,
     openEditModal,
