@@ -1261,25 +1261,33 @@
       </div>
       <div class="fin-setup-body">
         <p class="fin-setup-intro">
-          כך כל קנייה (Google Wallet, Max, כאל, ישראכרט, Bit, PayBox ובנקים) תיכנס לכאן <strong>אוטומטית 24/7</strong> בלי סיסמאות בנק ובלי להזין ידנית:
+          כך כל קנייה (Google Wallet, Max, כאל, ישראכרט, Bit, PayBox ובנקים) תיכנס לכאן <strong>אוטומטית 24/7</strong> — בחינם לתמיד, בלי אפליקציות בתשלום ובלי סיסמאות בנק:
         </p>
 
+        <a href="https://raw.githubusercontent.com/binyamin543210-sys/ABCZ/main/BNAPP-Finance.apk" target="_blank" rel="noopener" class="primary-pill full-width" style="text-align:center; text-decoration:none; padding:11px 14px;">
+          📥 הורד והתקן BNAPP כספים אוטומטי (חינם לתמיד)
+        </a>
+
         <ol class="fin-setup-steps">
-          <li>התקן מהחנות את <strong>MacroDroid</strong> (חינמי) בגלקסי ואשר לו גישה להתראות.</li>
-          <li>צור מאקרו חדש ⬅️ <strong>Trigger</strong>: <code>Notification Received</code> ⬅️ בחר את אפליקציות התשלום שלך (Google Wallet, Max, Cal, Isracard, Bit, PayBox).</li>
-          <li>הוסף <strong>Action</strong>: <code>HTTP Request</code> ⬅️ שיטה <strong>POST</strong> ⬅️ הדבק את הכתובת:</li>
+          <li>הורד ופתח את <strong>BNAPP-Finance.apk</strong> בגלקסי (לא נוגע ולא משנה את BNAPP הקיימת).</li>
+          <li>פתח את <strong>BNAPP כספים אוטומטי</strong> ⬅️ לחץ על <strong>🔓 פתח הרשאת גישה להתראות</strong> ואשר.</li>
+          <li>בחר מי המשתמש (בנימין / ננה / משותף) ולחץ <strong>🧪 שלח קנייה לדוגמה</strong> לוודא שזה מופיע כאן מיד!</li>
         </ol>
 
-        <div class="fin-copy-row">
-          <input id="finWebhookUrl" type="text" readonly dir="ltr" class="fin-mono-input" />
-          <button type="button" id="btnCopyFinUrl" class="primary-pill small">העתק</button>
-        </div>
-
-        <div class="fin-setup-label">ב-Content Type בחר <code>application/json</code> והדבק ב-Body:</div>
-        <div class="fin-copy-col">
-          <textarea id="finMacroJson" rows="5" readonly dir="ltr" class="fin-mono-area"></textarea>
-          <button type="button" id="btnCopyFinJson" class="ghost-pill small">📋 העתק JSON</button>
-        </div>
+        <details style="margin-top:4px;">
+          <summary class="fin-setup-label" style="cursor:pointer;">⚙️ אפשרות חלופית (Webhook / MacroDroid / Automate)</summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+            <div class="fin-copy-row">
+              <input id="finWebhookUrl" type="text" readonly dir="ltr" class="fin-mono-input" />
+              <button type="button" id="btnCopyFinUrl" class="primary-pill small">העתק</button>
+            </div>
+            <div class="fin-setup-label">JSON Body (POST, <code>application/json</code>):</div>
+            <div class="fin-copy-col">
+              <textarea id="finMacroJson" rows="5" readonly dir="ltr" class="fin-mono-area"></textarea>
+              <button type="button" id="btnCopyFinJson" class="ghost-pill small">📋 העתק JSON</button>
+            </div>
+          </div>
+        </details>
 
         <div class="fin-test-box">
           <div class="fin-setup-label">🧪 בדוק עכשיו פענוח של התראה לדוגמה:</div>
