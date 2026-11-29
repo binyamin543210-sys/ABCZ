@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-7-laundry';
+const CACHE_NAME = 'bnapp-v4-9-8-laundry-ui';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;

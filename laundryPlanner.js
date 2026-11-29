@@ -292,26 +292,26 @@
   }
 
   // ---------- ממשק ----------
+  // משתמש במחלקות ובמשתני העיצוב הקיימים של האפליקציה (modal, confirm-modal, primary-pill, ghost-pill,
+  // --bg-elevated-soft, --border-subtle, --text-soft, --accent) – כך שהחלון תואם לכל ערכת נושא ולמצב כהה.
   function injectStyle() {
     if (document.getElementById("laundryPlannerStyle")) return;
     const st = document.createElement("style");
     st.id = "laundryPlannerStyle";
     st.textContent = `
-      #laundryPlanOverlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:flex-end;justify-content:center;direction:rtl}
-      #laundryPlanSheet{background:#fff;color:#1f2937;width:100%;max-width:480px;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25);font-family:inherit}
-      .lp-box h3{margin:0 0 4px;font-size:1.1rem}
-      .lp-box .lp-sub{margin:0 0 10px;font-size:.85rem;opacity:.7}
-      .lp-box{direction:rtl;text-align:right}
-      .lp-embed{border-top:1px solid rgba(127,127,127,.35);margin-top:10px;padding-top:10px}
-      .lp-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;background:rgba(127,127,127,.15);border-radius:12px;padding:8px}
-      .lp-row select,.lp-row input{font:inherit;padding:7px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111}
-      .lp-row select{flex:1;min-width:0}
-      .lp-end{font-size:.8rem;opacity:.7;white-space:nowrap}
-      .lp-actions{display:flex;gap:8px;margin-top:10px}
-      .lp-actions button{flex:1;padding:12px 8px;border:0;border-radius:12px;font:inherit;font-weight:700;cursor:pointer}
-      .lp-ok{background:#16a34a;color:#fff}
-      .lp-skip{background:#e5e7eb;color:#374151}
-      .lp-later{background:transparent;color:inherit;opacity:.7;flex:0 0 auto!important;padding:12px 10px!important}
+      #laundryPlanOverlay{z-index:100000}
+      .lp-box{direction:rtl;text-align:center}
+      .lp-box .confirm-text{margin-bottom:10px}
+      .lp-embed{border-top:1px solid var(--border-subtle);margin-top:10px;padding-top:10px}
+      .lp-list{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+      .lp-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center;
+        background:var(--bg-elevated-soft);border:1px solid var(--border-subtle);border-radius:14px;padding:8px 10px;text-align:right}
+      .lp-row select,.lp-row input{font:inherit;font-size:.85rem;border-radius:12px;border:1px solid var(--border-subtle);
+        padding:7px 9px;background:var(--bg-elevated);color:inherit;min-width:0}
+      .lp-end{grid-column:1 / -1;font-size:.72rem;color:var(--text-soft)}
+      .lp-actions{display:flex;flex-direction:column;gap:8px}
+      .lp-close{position:absolute;top:10px;left:12px;width:30px;height:30px;border-radius:50%;border:1px solid var(--border-subtle);
+        background:var(--bg-elevated-soft);color:inherit;font-size:.9rem;line-height:1;cursor:pointer}
     `;
     document.head.appendChild(st);
   }
@@ -323,6 +323,7 @@
 
   function getPendingPlanForCurrentUser() {
     const cu = state.currentUser;
+    if (cu !== "nana" && cu !== "binyamin") return null; // "משותף" לא נשאל
     const entry = Object.entries(plans).find(([, p]) => p && p.status === "pending" && p.stage === cu);
     return entry ? { weekKey: entry[0], plan: entry[1] } : null;
   }
@@ -332,8 +333,19 @@
     return !!(m && !m.classList.contains("hidden"));
   }
 
+  // סוגר חלון פתוח אם ההצעה כבר לא ממתינה למשתמש הנוכחי (למשל ננה כבר אישרה)
+  function syncOpenViews() {
+    const overlay = document.getElementById("laundryPlanOverlay");
+    const embed = document.getElementById("laundryEmbed");
+    const found = getPendingPlanForCurrentUser();
+    const key = found ? `${found.weekKey}_${found.plan.stage}` : "";
+    if (overlay && overlay.dataset.key !== key) closeModal();
+    if (embed && embed.firstChild && embed.dataset.key !== key) { embed.innerHTML = ""; embed.classList.remove("lp-embed"); }
+  }
+
   function maybeShowModal() {
     try {
+      syncOpenViews();
       if (document.getElementById("laundryPlanOverlay")) return;
       if (isShabbatHomeModalOpen()) return; // ננה רואה את זה בתוך חלון "שבת בבית?"
       const found = getPendingPlanForCurrentUser();
@@ -343,12 +355,18 @@
       injectStyle();
       const overlay = document.createElement("div");
       overlay.id = "laundryPlanOverlay";
-      overlay.innerHTML = '<div id="laundryPlanSheet" role="dialog" aria-modal="true"><div class="lp-box"></div></div>';
+      overlay.className = "modal";
+      overlay.dataset.key = `${found.weekKey}_${found.plan.stage}`;
+      overlay.innerHTML = `
+        <div class="modal-backdrop" data-lp-later></div>
+        <div class="modal-content confirm-modal" role="dialog" aria-modal="true">
+          <button type="button" class="lp-close" data-lp-later aria-label="אחר כך">✕</button>
+          <div class="lp-box"></div>
+        </div>`;
       document.body.appendChild(overlay);
-      mountEditor(overlay.querySelector(".lp-box"), found.weekKey, found.plan, {
-        dismissKey,
-        onFinish: closeModal
-      });
+      const later = () => { try { sessionStorage.setItem(dismissKey, "1"); } catch (e) {} closeModal(); };
+      overlay.querySelectorAll("[data-lp-later]").forEach((b) => { b.onclick = later; });
+      mountEditor(overlay.querySelector(".lp-box"), found.weekKey, found.plan, { onFinish: closeModal });
     } catch (e) { console.warn("laundry modal error", e); }
   }
 
@@ -357,16 +375,17 @@
     try {
       if (!container) return;
       container.innerHTML = "";
+      container.classList.remove("lp-embed");
       const found = getPendingPlanForCurrentUser();
       if (!found) return;
       injectStyle();
       container.classList.add("lp-embed");
+      container.dataset.key = `${found.weekKey}_${found.plan.stage}`;
       const box = document.createElement("div");
       box.className = "lp-box";
       container.appendChild(box);
       mountEditor(box, found.weekKey, found.plan, {
-        dismissKey: null,
-        onFinish: () => { container.innerHTML = ""; }
+        onFinish: () => { container.innerHTML = ""; container.classList.remove("lp-embed"); }
       });
     } catch (e) { console.warn("laundry embed error", e); }
   }
@@ -384,30 +403,28 @@
         <input class="lp-time" type="time" step="900" value="${s.startTime}">
         <span class="lp-end"></span>
       </div>`).join("");
-    const next = STAGES[STAGES.indexOf(plan.stage) + 1];
-    const skipLabel = next === "auto" ? "לא מתאים – קבע אוטומטית" : `לא מתאים – שאל את ${STAGE_NAMES[next] || ""}`;
+    const isBinyamin = plan.stage === "binyamin";
+    const who = isBinyamin ? "ננה לא הגיבה, אז זה אצלך." : "ננה, אפשר לשנות יום ושעה לפני האישור.";
     root.innerHTML = `
-      <h3>🧺 כביסה השבוע (ננה)</h3>
-      <p class="lp-sub">${SESSIONS_PER_WEEK} כביסות של ${SESSION_MIN} דק' (3 שעות במצטבר). אפשר לשנות יום/שעה ואז לאשר. ${plan.stage === "binyamin" ? "ננה לא הגיבה – תורך." : ""}</p>
-      ${rows || '<p class="lp-sub">לא נמצא זמן פנוי השבוע.</p>'}
+      <div class="confirm-title">🧺 כביסה השבוע – משימה של ננה</div>
+      <div class="confirm-text">${SESSIONS_PER_WEEK} פעמים × ${SESSION_MIN} דק' (3 שעות במצטבר). ${who}</div>
+      ${rows ? `<div class="lp-list">${rows}</div>` : '<div class="confirm-text">לא נמצא זמן פנוי השבוע.</div>'}
       <div class="lp-actions">
-        <button class="lp-ok" type="button">✅ אשר כביסה</button>
-        <button class="lp-skip" type="button">${skipLabel}</button>
-        ${opts.dismissKey ? '<button class="lp-later" type="button">אחר כך</button>' : ""}
+        <button class="primary-pill full-width lp-ok" type="button">✅ אשר כביסה</button>
+        ${isBinyamin ? '<button class="ghost-pill full-width lp-skip" type="button">לא מתאים – קבע אוטומטית</button>' : ""}
       </div>`;
 
     const refreshEnds = () => {
       root.querySelectorAll(".lp-row").forEach((row) => {
         const t = parseMinutes(row.querySelector(".lp-time").value);
-        row.querySelector(".lp-end").textContent = t === null ? "" : `עד ${minutesToTime(t + SESSION_MIN)}`;
+        row.querySelector(".lp-end").textContent = t === null ? "" : `${row.querySelector(".lp-time").value}–${minutesToTime(t + SESSION_MIN)}`;
       });
     };
     refreshEnds();
     root.addEventListener("input", refreshEnds);
 
-    const later = root.querySelector(".lp-later");
-    if (later) later.onclick = () => { sessionStorage.setItem(opts.dismissKey, "1"); opts.onFinish(); };
-    root.querySelector(".lp-skip").onclick = async () => { opts.onFinish(); await advanceStage(weekKey, plan); };
+    const skip = root.querySelector(".lp-skip");
+    if (skip) skip.onclick = async () => { opts.onFinish(); await advanceStage(weekKey, plan); };
     root.querySelector(".lp-ok").onclick = async () => {
       const sessions = Array.from(root.querySelectorAll(".lp-row")).map((row, i) => {
         const startMin = parseMinutes(row.querySelector(".lp-time").value);
@@ -446,6 +463,8 @@
         ensurePlanForWeek();
       }, (err) => console.warn("laundry plans listener", err));
     } catch (e) { console.warn("laundry init failed", e); }
+    const us = document.getElementById("userSelect");
+    if (us) us.addEventListener("change", () => setTimeout(maybeShowModal, 50));
     setInterval(() => ensurePlanForWeek(), 60 * 1000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) ensurePlanForWeek(); });
   }
