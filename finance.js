@@ -1168,6 +1168,235 @@
   }
 
   // -------------------------
+  // Excel export (.xlsx אמיתי, בלי ספריות חיצוניות): סיכום חודשי + לפי נושא + פירוט עסקאות
+  // -------------------------
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function zipStore(files) {
+    const enc = new TextEncoder();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    const u16 = (v) => [v & 255, (v >>> 8) & 255];
+    const u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    files.forEach((f) => {
+      const name = enc.encode(f.name);
+      const data = typeof f.data === "string" ? enc.encode(f.data) : f.data;
+      const crc = crc32(data);
+      const header = new Uint8Array([
+        0x50, 0x4b, 0x03, 0x04, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21),
+        ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0)
+      ]);
+      chunks.push(header, name, data);
+      central.push({ name, crc, size: data.length, offset });
+      offset += header.length + name.length + data.length;
+    });
+    const cdStart = offset;
+    central.forEach((c) => {
+      const rec = new Uint8Array([
+        0x50, 0x4b, 0x01, 0x02, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21),
+        ...u32(c.crc), ...u32(c.size), ...u32(c.size), ...u16(c.name.length), ...u16(0), ...u16(0),
+        ...u16(0), ...u16(0), ...u32(0), ...u32(c.offset)
+      ]);
+      chunks.push(rec, c.name);
+      offset += rec.length + c.name.length;
+    });
+    const cdSize = offset - cdStart;
+    chunks.push(new Uint8Array([
+      0x50, 0x4b, 0x05, 0x06, ...u16(0), ...u16(0), ...u16(central.length), ...u16(central.length),
+      ...u32(cdSize), ...u32(cdStart), ...u16(0)
+    ]));
+    return new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+
+  function xmlEsc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+  }
+
+  function colName(i) {
+    let s = "";
+    let n = i + 1;
+    while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
+    return s;
+  }
+
+  // cell: string | number | {v, s (style), f (formula)}
+  function sheetXml(rows, widths) {
+    const cols = widths && widths.length
+      ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
+      : "";
+    const body = rows.map((row, r) => {
+      const cells = row.map((cell, c) => {
+        const ref = `${colName(c)}${r + 1}`;
+        const obj = cell && typeof cell === "object" ? cell : { v: cell };
+        const style = obj.s ? ` s="${obj.s}"` : "";
+        if (obj.f) return `<c r="${ref}"${style}><f>${xmlEsc(obj.f)}</f><v>${Number(obj.v) || 0}</v></c>`;
+        if (typeof obj.v === "number" && Number.isFinite(obj.v)) return `<c r="${ref}"${style}><v>${obj.v}</v></c>`;
+        if (obj.v === "" || obj.v == null) return `<c r="${ref}"${style}/>`;
+        return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(obj.v)}</t></is></c>`;
+      }).join("");
+      return `<row r="${r + 1}">${cells}</row>`;
+    }).join("");
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${body}</sheetData></worksheet>`;
+  }
+
+  function buildExcelBlob() {
+    const H = 1;   // כותרת מודגשת
+    const N = 2;   // מספר 0.00
+    const NB = 3;  // מספר מודגש 0.00
+    const B = 4;   // טקסט מודגש
+
+    const all = Object.values(state.expenses).filter((it) => it && it.date)
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.time || "").localeCompare(String(a.time || "")));
+
+    // --- גיליון 1: סיכום חודשי ---
+    const catHeaders = CATS.map((c) => `${c.icon} ${c.label}`);
+    const months = {};
+    all.forEach((it) => {
+      if ((it.currency || "ILS") !== "ILS") return;
+      const m = String(it.date).slice(0, 7);
+      if (!months[m]) months[m] = { total: 0, count: 0, own: { binyamin: 0, nana: 0, shared: 0 }, cats: {} };
+      const amt = Number(it.amount) || 0;
+      const ow = months[m].own[it.owner] !== undefined ? it.owner : "binyamin";
+      months[m].total += amt;
+      months[m].count += 1;
+      months[m].own[ow] += amt;
+      const ck = categoryOf(it).key;
+      months[m].cats[ck] = (months[m].cats[ck] || 0) + amt;
+    });
+    const monthKeys = Object.keys(months).sort().reverse();
+    const sum1 = [[
+      { v: "חודש", s: H }, { v: "סה״כ ₪", s: H }, { v: "בנימין", s: H }, { v: "ננה", s: H }, { v: "משותף", s: H },
+      ...catHeaders.map((h) => ({ v: h, s: H })), { v: "מס׳ קניות", s: H }
+    ]];
+    monthKeys.forEach((m) => {
+      const d = months[m];
+      sum1.push([
+        m, { v: Math.round(d.total * 100) / 100, s: N },
+        { v: Math.round(d.own.binyamin * 100) / 100, s: N }, { v: Math.round(d.own.nana * 100) / 100, s: N }, { v: Math.round(d.own.shared * 100) / 100, s: N },
+        ...CATS.map((c) => ({ v: Math.round((d.cats[c.key] || 0) * 100) / 100, s: N })), d.count
+      ]);
+    });
+    if (monthKeys.length) {
+      const last = monthKeys.length + 1;
+      const totRow = [{ v: "סה״כ כללי", s: B }];
+      const ncols = 4 + CATS.length + 1;
+      for (let c = 1; c <= ncols; c++) {
+        const col = colName(c);
+        let val = 0;
+        for (let r = 1; r < sum1.length; r++) {
+          const cell = sum1[r][c];
+          val += Number(cell && typeof cell === "object" ? cell.v : cell) || 0;
+        }
+        totRow.push({ v: Math.round(val * 100) / 100, s: c === ncols ? B : NB, f: `SUM(${col}2:${col}${last})` });
+      }
+      sum1.push(totRow);
+    }
+    const w1 = [14, 14, 12, 12, 12, ...CATS.map(() => 16), 11];
+
+    // --- גיליון 2: לפי נושא (כל התקופה) ---
+    const catTotals = {};
+    let grand = 0;
+    all.forEach((it) => {
+      if ((it.currency || "ILS") !== "ILS") return;
+      const c = categoryOf(it);
+      if (!catTotals[c.key]) catTotals[c.key] = { c, total: 0, count: 0 };
+      const amt = Number(it.amount) || 0;
+      catTotals[c.key].total += amt;
+      catTotals[c.key].count += 1;
+      grand += amt;
+    });
+    const sum2 = [[{ v: "נושא", s: H }, { v: "סה״כ ₪", s: H }, { v: "מס׳ קניות", s: H }, { v: "אחוז מכלל ההוצאות", s: H }]];
+    Object.values(catTotals).sort((a, b) => b.total - a.total).forEach(({ c, total, count }) => {
+      sum2.push([`${c.icon} ${c.label}`, { v: Math.round(total * 100) / 100, s: N }, count, { v: grand ? Math.round((total / grand) * 1000) / 10 : 0, s: N }]);
+    });
+
+    // --- גיליון 3: פירוט כל העסקאות ---
+    const det = [[
+      { v: "תאריך", s: H }, { v: "שעה", s: H }, { v: "סכום", s: H }, { v: "מטבע", s: H },
+      { v: "מטרה / בית עסק", s: H }, { v: "נושא", s: H }, { v: "משתמש", s: H }, { v: "מקור", s: H }
+    ]];
+    all.forEach((it) => {
+      const c = categoryOf(it);
+      det.push([it.date, it.time || "", { v: Number(it.amount) || 0, s: N }, it.currency || "ILS", it.purpose || "", `${c.icon} ${c.label}`, ownerLabel(it.owner), it.sourceApp || ""]);
+    });
+    if (all.length) {
+      det.push([{ v: "סה״כ ₪ (שקלים בלבד)", s: B }, "", { v: Math.round(grand * 100) / 100, s: NB, f: `SUMIF(D2:D${all.length + 1},"ILS",C2:C${all.length + 1})` }]);
+    }
+    const w3 = [12, 8, 12, 8, 30, 20, 10, 18];
+
+    const sheets = [
+      { name: "סיכום חודשי", xml: sheetXml(sum1, w1) },
+      { name: "לפי נושא", xml: sheetXml(sum2, [24, 14, 12, 20]) },
+      { name: "פירוט עסקאות", xml: sheetXml(det, w3) }
+    ];
+
+    const files = [
+      { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+      { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+      { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>` },
+      { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+      { name: "xl/styles.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFBAE6FD"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>` }
+    ];
+    sheets.forEach((s, i) => files.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml }));
+    return zipStore(files);
+  }
+
+  async function exportExcel() {
+    try {
+      if (!Object.keys(state.expenses).length) {
+        notifyToast("אין עדיין הוצאות לייצוא");
+        return;
+      }
+      const blob = buildExcelBlob();
+      const fname = `BNAPP-כספים-${getIsraelDateParts().date}.xlsx`;
+
+      try {
+        const file = new File([blob], fname, { type: blob.type });
+        if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+          await navigator.share({ files: [file], title: "BNAPP כספים" });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        console.warn("Excel share failed, falling back to download:", e);
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      notifyToast("📊 קובץ האקסל נוצר");
+    } catch (e) {
+      console.warn("Excel export failed:", e);
+      notifyToast("⚠️ שגיאה ביצירת קובץ האקסל");
+    }
+  }
+
+  // -------------------------
   // Event Binding
   // -------------------------
   function bindUI() {
@@ -1223,6 +1452,7 @@
     });
 
     el("btnFinAddManual")?.addEventListener("click", () => openEditModal(null));
+    el("btnFinExport")?.addEventListener("click", () => exportExcel());
     el("btnFinAutoSetup")?.addEventListener("click", () => openAutoSetupModal());
 
     // Edit modal handlers
@@ -1347,6 +1577,8 @@
     onUserChange: () => renderAll(),
     renderDaySummary,
     summarize,
+    exportExcel,
+    buildExcelBlob,
     categoryOf,
     openDetail,
     statsMoneyHtml,

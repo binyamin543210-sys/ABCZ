@@ -155,6 +155,9 @@ const GOAL_COLORS = {
   "פגישות": "#8b5cf6",        // סגול
   "תחזוקת בית": "#06b6d4",    // טורקיז
   "כושר ובריאות": "#10b981",  // אמרלד
+  "כושר": "#10b981",          // אמרלד
+  "בריאות": "#84cc16",        // ליים
+  "שדרוג לוח שנה": "#a78bfa", // סגול בהיר
   "לימודים והתפתחות": "#ec4899", // ורוד
   "זוגיות ובילוי": "#f43f5e", // רוז
   "כספים ובירוקרטיה": "#eab308", // זהב
@@ -583,13 +586,13 @@ const EVENING_ROUTINE_SPECS = [
   { key: "def_cook", title: "הכנת אוכל", startTime: "16:50", endTime: "17:30", owner: "nana", statCategory: "אוכל ומקלחות" },
   { key: "def_poop", title: "קקי", startTime: "16:50", endTime: "17:10", owner: "binyamin", statCategory: "אוכל ומקלחות" },
   { key: "def_tidy", title: "סידור בית לארוחה", startTime: "17:10", endTime: "17:30", owner: "binyamin", statCategory: "אוכל ומקלחות" },
-  { key: "def_meal", title: "ארוחה משותפת", startTime: "17:30", endTime: "18:00", owner: "shared", statCategory: "אוכל ומקלחות" },
-  { key: "def_dishes", title: "שטיפת כלים משותפת", startTime: "18:00", endTime: "18:30", owner: "shared", statCategory: "אוכל ומקלחות" },
+  { key: "def_meal", title: "ארוחה", startTime: "17:30", endTime: "18:00", owner: "shared", statCategory: "אוכל ומקלחות" },
+  { key: "def_dishes", title: "שטיפת כלים", startTime: "18:00", endTime: "18:30", owner: "shared", statCategory: "תחזוקת בית" },
   { key: "def_shower_nana", title: "מקלחת ננה", startTime: "18:30", endTime: "18:40", owner: "nana", statCategory: "אוכל ומקלחות" },
   { key: "def_shower_binyamin", title: "מקלחת בנימין", startTime: "18:40", endTime: "19:00", owner: "binyamin", statCategory: "אוכל ומקלחות" }
 ];
 
-function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
+function getBaseDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
   let day = typeof dayOrDate === "number" ? dayOrDate : 0;
   let dk = null;
   if (dayOrDate instanceof Date) {
@@ -654,6 +657,34 @@ function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
   ];
 }
 
+// האם יש לבנימין אירוע/משימה "תורן" (תורנות) בתאריך הזה – אז המקלחת שלו עוברת ל-22:00
+function hasBinyaminDutyOnDate(dk) {
+  try {
+    const dayObj = state?.cache?.events?.[dk];
+    if (!dayObj) return false;
+    return Object.entries(dayObj).some(([id, ev]) => {
+      if (!ev || isDefaultEvent(ev)) return false;
+      if ((ev.owner || "shared") !== "binyamin") return false;
+      if (!/תורן|תורנות/.test(String(ev.title || ""))) return false;
+      try { if (shouldSuppressEventOnDate(ev, dk)) return false; } catch {}
+      try { if (shouldHideRecurringParentOnDate(ev, id, dk, dayObj)) return false; } catch {}
+      return true;
+    });
+  } catch { return false; }
+}
+
+function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
+  const specs = getBaseDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey);
+  const isKey = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  let dk = null;
+  if (dayOrDate instanceof Date) dk = dateKeyFromDate(dayOrDate);
+  else if (isKey(dayOrDate)) dk = dayOrDate;
+  if (maybeDateOrKey instanceof Date) dk = dateKeyFromDate(maybeDateOrKey);
+  else if (isKey(maybeDateOrKey)) dk = maybeDateOrKey;
+  if (!dk || !hasBinyaminDutyOnDate(dk)) return specs;
+  return specs.map((s) => (s.key === "def_shower_binyamin" ? { ...s, startTime: "22:00", endTime: "22:20" } : s));
+}
+
 async function ensureDefaultDayEvents(date) {
   const dateKey = dateKeyFromDate(date);
   const day = date.getDay();
@@ -689,6 +720,7 @@ async function ensureDefaultDayEvents(date) {
     if (
       !cur ||
       cur.title !== desired.title ||
+      cur.statCategory !== desired.statCategory ||
       cur.startTime !== desired.startTime ||
       cur.endTime !== desired.endTime ||
       cur.owner !== desired.owner ||
@@ -7297,18 +7329,30 @@ const SMART_EVENT_DOMAINS = [
     ]
   },
   {
-    category: "כושר ובריאות",
+    category: "בריאות",
+    keywords: [
+      "רופא", "מרפאה", "בדיקה", "בדיקת", "תור ל", "שיניים", "פיזיותרפיה",
+      "תרופות", "בית מרקחת", "קופת חולים", "מומחה", "בדיקות דם"
+    ]
+  },
+  {
+    category: "כושר",
     keywords: [
       "אימון", "חדר כושר", "כושר", "ריצה", "לרוץ", "הליכה", "ספורט", "יוגה",
-      "פילאטיס", "שחייה", "רופא", "מרפאה", "בדיקה", "תור ל", "שיניים", "פיזיותרפיה",
-      "תרופות", "בית מרקחת", "כדורגל", "טניס"
+      "פילאטיס", "שחייה", "כדורגל", "טניס", "אופניים", "כדורסל"
+    ]
+  },
+  {
+    category: "עבודה",
+    keywords: [
+      "עובדים בשישי", "עובד בשישי", "עבודה", "לעבוד", "משמרת", "ישיבת צוות", "משרד"
     ]
   },
   {
     category: "לימודים והתפתחות",
     keywords: [
       "ללמוד", "לימודים", "קורס", "שיעור", "מבחן", "לקרוא", "קריאה", "ספר",
-      "תרגול", "הרצאה", "מחקר", "עבודה על"
+      "תרגול", "הרצאה", "מחקר"
     ]
   },
   {
@@ -7350,10 +7394,33 @@ function normalizeStatCategoryTitle(rawTitle) {
   if (t === "אוכל + מקלחת" || t === "אוכל ומקלחת" || t === "אוכל ומקלחות" || t === "אוכל" || t === "מקלחת") {
     return "אוכל ומקלחות";
   }
+  if (/^(קקי|ארוחה|ארוחה משותפת|הכנת אוכל|מקלחת בנימין|מקלחת ננה|מקלחות)$/.test(t)) {
+    return "אוכל ומקלחות";
+  }
+  if (/^שטיפת כלים( משותפת)?$/.test(t)) {
+    return "תחזוקת בית";
+  }
+  if (/משימות\s*לוח\s*שנה/.test(t)) {
+    return "שדרוג לוח שנה";
+  }
   if (t === "נסיעה לעבודה" || t === "נסיעה לבית" || t === "נסיעות") {
     return "נסיעות";
   }
   return t;
+}
+
+// כללי סיווג מפורשים של המשתמש – גוברים על התאמת מטרה אוטומטית
+const FORCED_STAT_RULES = [
+  { re: /(ליאורה|להעביר\s*כסף|העברת\s*כסף)/, category: "תחזוקת בית" },
+  { re: /(שטיפת\s*(ה)?כלים|לשטוף\s*(את\s*)?(ה)?כלים)/, category: "תחזוקת בית" },
+  { re: /(עובדים\s*ב?שישי|עובד\s*ב?שישי|עבודה\s*עד|עד\s*מאוחר\s*ב?עבודה)/, category: "עבודה" }
+];
+
+function forcedStatCategory(rawTitle) {
+  const t = String(rawTitle || "");
+  if (!t) return null;
+  for (const r of FORCED_STAT_RULES) if (r.re.test(t)) return r.category;
+  return null;
 }
 
 function formatStatCategoryDisplay(catLabel) {
@@ -7363,6 +7430,8 @@ function formatStatCategoryDisplay(catLabel) {
 
 function detectSmartDomainCategory(rawTitle) {
   if (/sels/i.test(String(rawTitle || ""))) return "SELS";
+  const forcedCat = forcedStatCategory(rawTitle);
+  if (forcedCat) return forcedCat;
   const clean = normalizeStatCategoryTitle(rawTitle);
   if (ROUTINE_STAT_TITLES.includes(clean)) return clean;
   const lower = clean.toLowerCase();
@@ -7630,7 +7699,8 @@ function computeStatsForDatesList(dates, user) {
 
       const rawClean = normalizeStatCategoryTitle(ev.title);
       let matchedGoalTitle = ev.goalTitle || null;
-      if (!matchedGoalTitle && userGoalsList.length > 0 && typeof doesItemMatchGoal === "function") {
+      const forcedCat = !ev.goalTitle ? forcedStatCategory(ev.title) : null;
+      if (!matchedGoalTitle && !forcedCat && userGoalsList.length > 0 && typeof doesItemMatchGoal === "function") {
         const foundGoal = userGoalsList.find((g) => doesItemMatchGoal(ev, g.title));
         if (foundGoal) matchedGoalTitle = foundGoal.title;
       }
@@ -7638,7 +7708,7 @@ function computeStatsForDatesList(dates, user) {
         ? "SELS"
         : matchedGoalTitle
           ? normalizeStatCategoryTitle(matchedGoalTitle)
-          : resolveCategory(ev.title);
+          : (forcedCat || resolveCategory(ev.title));
       const sig = `${rawClean}|${ev.owner || "shared"}|${ev.startTime || ""}|${ev.endTime || ""}|${ev.type || ""}`;
       if (seen.has(sig)) return;
       seen.add(sig);
@@ -8228,7 +8298,7 @@ function updateStats() {
                 t.status === "high"
                   ? `🏆 מעל היעד (+${diff} ש׳)`
                   : t.status === "low"
-                    ? `⏳ חסרות ${diff} ש׳`
+                    ? `❌ לא הושג`
                     : `✅ היעד הושג!`;
               const barColor =
                 t.status === "low"
@@ -8986,13 +9056,13 @@ function renderGoalsProgress(showMotzashBanner = false) {
 
     if (pct >= 95 || missingHours <= 0.1) achievedGoalsCount++;
 
-    let statusBadge = `<span class="goal-status-badge low">⚠️ חסרות ${missingHours} ש׳</span>`;
+    let statusBadge = `<span class="goal-status-badge low">❌ לא הושג (${pct}%)</span>`;
     let barColor = "linear-gradient(90deg, #f59e0b, #ef4444)";
     if (pct >= 95 || missingHours <= 0.1) {
       statusBadge = `<span class="goal-status-badge ok">🏆 היעד הושג! (${pct}%)</span>`;
       barColor = "linear-gradient(90deg, #10b981, #22c55e)";
     } else if (pct >= 50) {
-      statusBadge = `<span class="goal-status-badge mid">🔥 בדרך ליעד (${pct}%)</span>`;
+      statusBadge = `<span class="goal-status-badge low">❌ לא הושג (${pct}%)</span>`;
       barColor = "linear-gradient(90deg, #3b82f6, #06b6d4)";
     }
 

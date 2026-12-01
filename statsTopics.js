@@ -241,8 +241,9 @@
       else if (ev.statCategory) label = normalizeStatCategoryTitle(ev.statCategory);
       else {
         let g = null;
-        try { g = goals.find((x) => doesItemMatchGoal(ev, x.title)); } catch {}
-        label = g ? normalizeStatCategoryTitle(g.title) : resolver(ev.title);
+        const forced = (typeof forcedStatCategory === "function") ? forcedStatCategory(ev.title) : null;
+        try { if (!forced) g = goals.find((x) => doesItemMatchGoal(ev, x.title)); } catch {}
+        label = g ? normalizeStatCategoryTitle(g.title) : (forced || resolver(ev.title));
       }
       if (!label || !String(ev.title || "").trim() && !ev.goalTitle && !ev.statCategory) return GENERAL;
       if (label === "משימה") return GENERAL;
