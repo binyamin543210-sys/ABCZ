@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue39" />
-  <link rel="stylesheet" href="theme.css?v=blue39" />
+  <link rel="stylesheet" href="styles.css?v=blue40" />
+  <link rel="stylesheet" href="theme.css?v=blue40" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -31,12 +31,13 @@
 
   
   <!-- Singers Profiles + App -->
-  <script defer src="singersProfiles.js?v=blue39"></script>
-  <script defer src="travel.js?v=blue39"></script>
-  <script defer src="app.js?v=blue39"></script>
-  <script defer src="statsTopics.js?v=blue39"></script>
-  <script defer src="finance.js?v=blue39"></script>
-  <script defer src="laundryPlanner.js?v=blue39"></script>
+  <script defer src="singersProfiles.js?v=blue40"></script>
+  <script defer src="travel.js?v=blue40"></script>
+  <script defer src="app.js?v=blue40"></script>
+  <script defer src="statsTopics.js?v=blue40"></script>
+  <script defer src="finance.js?v=blue40"></script>
+  <script defer src="weeklySummary.js?v=blue40"></script>
+  <script defer src="laundryPlanner.js?v=blue40"></script>
 </head>
 
 <body>
@@ -493,6 +494,7 @@
                 <div id="financeMonthLabel" class="finance-month-label">נובמבר 2026</div>
                 <div id="financeMonthTotal" class="finance-month-total">₪0.00</div>
                 <div id="financeMonthCount" class="finance-month-count">אין קניות החודש</div>
+                <div id="financeBudgetLine" class="finance-budget-line"></div>
               </div>
               <button type="button" id="btnFinNextMonth" class="icon-btn fin-nav-btn" aria-label="חודש הבא">‹</button>
             </div>
@@ -515,6 +517,7 @@
             </div>
           </div>
 
+          <div id="financePendingBox"></div>
           <div id="financeList" class="finance-list"></div>
         </div>
       </section>
@@ -1211,6 +1214,31 @@
       </div>
       <div id="statsTopicSheetSub" class="task-meta" style="margin-bottom:8px;"></div>
       <div id="statsTopicSheetBody" class="stv-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- WEEKLY SUMMARY (מוצ"ש, לפני תכנון השבוע) -->
+  <div id="weeklySummaryModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-weekly-summary></div>
+    <div class="modal-content ws-modal">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">📊 סיכום השבוע שהיה</div>
+          <div class="modal-subtitle" id="wsSub"></div>
+        </div>
+        <button type="button" class="icon-btn" data-close-weekly-summary>✕</button>
+      </div>
+      <div class="ws-tabs">
+        <button type="button" class="ws-tab active" data-ws-tab="perf">📈 ביצועים</button>
+        <button type="button" class="ws-tab" data-ws-tab="money">💰 כספים</button>
+        <button type="button" class="ws-tab" data-ws-tab="ideas">💡 רעיונות</button>
+      </div>
+      <div class="ws-panels">
+        <div id="wsPanelPerf" class="ws-panel"></div>
+        <div id="wsPanelMoney" class="ws-panel hidden"></div>
+        <div id="wsPanelIdeas" class="ws-panel hidden"></div>
+      </div>
+      <button type="button" id="btnWeeklySummaryContinue" class="primary-pill full-width">➡️ המשך לתכנון השבוע</button>
     </div>
   </div>
 

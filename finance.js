@@ -187,7 +187,7 @@
 
   function listInRange(from, to) {
     return Object.values(state.expenses)
-      .filter((it) => it && it.date && it.date >= from && it.date <= to)
+      .filter((it) => it && it.date && !it.pending && it.date >= from && it.date <= to)
       .sort((a, b) => {
         const c = String(b.date).localeCompare(String(a.date));
         if (c) return c;
@@ -293,7 +293,7 @@
   }
 
   // כרטיס כספים בסיכום היומי
-  function dailyCardHtml(dateKey) {
+  function dailyCardCore(dateKey) {
     const s = summarize(dateKey, dateKey);
     const extra = foreignText(s.foreign);
     const head = `
@@ -385,6 +385,7 @@
             <div class="fin-item-meta">
               <span>🕒 ${escapeHtml(it.time || "")}</span>
               <span class="fin-badge">${escapeHtml(c.label)}</span>
+              ${it.details ? `<span class="fin-badge fin-badge-auto">💳 ${escapeHtml(it.details)}</span>` : ""}
               <span class="fin-badge fin-badge-owner">${escapeHtml(ownerLabel(it.owner))}</span>
             </div>
           </div>
@@ -494,6 +495,12 @@
       currency: item.currency || "ILS",
       purpose: String(item.purpose || "קנייה כללית").trim() || "קנייה כללית",
       category: item.category !== undefined ? String(item.category || "") : String(existing?.category || ""),
+      details: item.details !== undefined ? String(item.details || "") : String(existing?.details || ""),
+      pending: item.pending !== undefined ? !!item.pending : !!existing?.pending,
+      needsReview: item.needsReview !== undefined ? !!item.needsReview : !!existing?.needsReview,
+      fixed: item.fixed !== undefined ? !!item.fixed : !!existing?.fixed,
+      sig: item.sig !== undefined ? String(item.sig || "") : String(existing?.sig || ""),
+      retroV: item.retroV !== undefined ? item.retroV : (existing?.retroV || 0),
       sourceApp: String(item.sourceApp || "ידני").trim(),
       rawText: item.rawText ? String(item.rawText).slice(0, 350) : (existing?.rawText || ""),
       owner: item.owner || existing?.owner || getActiveUser(),
@@ -519,6 +526,7 @@
 
   async function deleteExpense(id) {
     if (!id || !state.expenses[id]) return;
+    if (String(id).startsWith("rent_")) addRentSkipped(id);
     delete state.expenses[id];
     saveLocal();
     renderAll();
@@ -585,6 +593,43 @@
     return null;
   }
 
+  // ===== זיהוי חנות / כרטיס / פרסומות / למידה =====
+  const UNKNOWN_MERCHANT = "לא ידוע";
+  const CARD_BRANDS = "ויזה|מאסטרקארד|מאסטרקרד|אמריקן\\s*אקספרס|דיינרס|visa|mastercard|master\\s*card|amex|diners|isracard|ישראכרט|max|מקס|cal|כאל|bit|ביט|paybox|פייבוקס|google\\s*wallet|samsung\\s*wallet|google\\s*pay|wallet|ארנק";
+
+  // מילים שמעידות על פרסומת/שיווק (נחסמות אלא אם יש גם סימן חיוב חד-משמעי)
+  const AD_PATTERNS = [
+    /https?:\/\/|www\.|\b[a-z0-9-]+\.(?:co\.il|com|il|net)\b|bit\.ly|goo\.gl/i,
+    /(להסרה|הסר(?:ה|ו)?\s*מ|השב\s*הסר|לביטול\s*קבלת|unsubscribe|opt[\s-]*out)/i,
+    /(מבצע|מבצעים|הטבה|הטבות|קופון|הנחה|הנחות|במקום\s*₪?\s*\d|החל\s*מ-?|רק\s*ב-?\s*\d|עד\s*גמר\s*המלאי|סוף\s*עונה|\bsale\b|% off|\d+\s*%|משלוח\s*חינם|הצטרפ|מועדון\s*לקוחות|לחצו|היכנסו|הזמנה\s*מראש|קנו\s|קנה\s|מחכים?\s*לכם)/i
+  ];
+
+  // סימנים חד-משמעיים לחיוב אמיתי
+  const STRONG_CHARGE = /(אושרה\s*עסקה|עסקה\s*אושרה|בוצעה\s*עסקה|בוצעה\s*רכישה|חויב|חויבת|חיוב\s*(?:בסך|על\s*סך|בכרטיס|ב-)|שילמת|העברת\s*(?:\d|₪)|בוצע\s*תשלום|תשלום\s*(?:בסך|בוצע|אושר)|רכישה\s*בסך|charged|you\s*paid|payment\s*of|purchase\s*of|(?:ויזה|מאסטרקארד|אמריקן\s*אקספרס|visa|mastercard|amex)\s*[*•-]?\s*\d{4}|\*\d{4}|כרטיס\s*(?:\S+\s*){0,2}(?:המסתיים|מסתיים))/i;
+
+  const PAYMENT_APP_RE = /(wallet|ארנק|google\s*pay|samsung\s*pay|isracard|ישראכרט|paybox|פייבוקס|בנק|bank|leumi|hapoalim|discount|mizrahi|pepper|one\s*zero|(?:^|\s)(?:max|מקס|cal|כאל|bit|ביט)(?:\s|$))/i;
+
+  function isPaymentAppName(app) {
+    return PAYMENT_APP_RE.test(String(app || ""));
+  }
+
+  function isCardLike(s) {
+    const t = String(s || "").replace(/\u200f|\u200e/g, "").trim();
+    if (!t) return false;
+    if (/^(?:כרטיס|card)(?:\s|$)/i.test(t)) return true;
+    if (new RegExp(`^(?:${CARD_BRANDS})(?:\\s*[*•-]?\\s*\\d{3,4})?$`, "i").test(t)) return true;
+    if (new RegExp(`^(?:${CARD_BRANDS})\\s+(?:בהצדעה|גולד|פלטינום|קלאסיק|classic|gold|platinum|credit|debit|אשראי)`, "i").test(t)) return true;
+    return false;
+  }
+
+  const GENERIC_WORD_RE = /^(עסקה|רכישה|קנייה|קניה|חיוב|תשלום|אישור\s*עסקה|עסקה\s*חדשה|עדכון\s*עסקה|הודעת\s*חיוב|בוצעה\s*עסקה|אושרה\s*עסקה|רכישה\s*חדשה|תשלום\s*אושר|התראה|הודעה)(?:\s|$|:|!)/;
+
+  function isGenericTitle(title) {
+    const t = String(title || "").trim();
+    if (!t) return true;
+    return isCardLike(t) || GENERIC_WORD_RE.test(t) || /אושרה\s*עסקה|בוצעה\s*עסקה/.test(t);
+  }
+
   function cleanMerchantName(raw) {
     if (!raw) return "";
     let s = String(raw)
@@ -606,58 +651,151 @@
     return s;
   }
 
-  function isGenericAppTitle(title) {
-    if (!title) return true;
-    const t = title.trim().toLowerCase();
-    const generics = [
-      "google wallet", "wallet", "google pay", "gpay",
-      "max", "מקס", "cal", "כאל", "isracard", "ישראכרט", "amex", "אמריקן אקספרס",
-      "bit", "ביט", "paybox", "פייבוקס",
-      "בנק הפועלים", "לאומי", "בנק לאומי", "דיסקונט", "מזרחי", "מזרחי טפחות", "פפר", "one zero",
-      "אישור עסקה", "עסקה חדשה", "עדכון עסקה", "הודעת חיוב", "בוצעה עסקה", "רכישה חדשה", "תשלום אושר"
-    ];
-    return generics.some((g) => t === g || t.startsWith(g + " ") || t.includes("אושרה עסקה"));
+  function merchantCandidateOk(c) {
+    if (!c) return false;
+    const t = c.trim();
+    if (t.length < 2 || t.length > 60) return false;
+    if (/^[\d.,\s₪$€]+$/.test(t)) return false;
+    if (isCardLike(t) || GENERIC_WORD_RE.test(t)) return false;
+    if (/^(?:בסך|סכום|סך|your|the|a|an)(?:\s|$)/i.test(t)) return false;
+    return true;
   }
 
-  function extractPurpose(title, text, appName) {
+  function extractMerchantDetails(title, text, appName) {
     const cleanTitle = String(title || "").replace(/\u200f|\u200e/g, "").trim();
     const cleanText = String(text || "").replace(/\u200f|\u200e/g, "").trim();
     const combined = `${cleanTitle} ${cleanText}`.trim();
 
-    // 1) Explicit Hebrew merchant patterns: "בבית העסק X", "ב-X", "אצל X", "עבור X", "ל-X"
+    // ---- פירוט: כרטיס / פלטפורמה ----
+    const parts = [];
+    const addPart = (p) => {
+      const v = String(p || "").trim();
+      if (!v) return;
+      if (parts.some((x) => x.toLowerCase().includes(v.toLowerCase()) || v.toLowerCase().includes(x.toLowerCase()))) return;
+      parts.push(v);
+    };
+    if (cleanTitle && (isCardLike(cleanTitle) || isGenericTitle(cleanTitle))) addPart(cleanTitle);
+    const cardInText = cleanText.match(/(?:ב)?כרטיס\s+([^\n.,•|]{2,30}?)(?=\s+(?:בסך|ב-|בתאריך|בשעה|אצל|₪|ש"ח)|[.,•|\n]|$)/);
+    if (cardInText) addPart(`כרטיס ${cleanMerchantName(cardInText[1])}`);
+    const brandInText = combined.match(new RegExp(`(${CARD_BRANDS})\\s*[*•-]?\\s*(\\d{4})`, "i"));
+    if (brandInText) addPart(`${brandInText[1]} *${brandInText[2]}`);
+    else {
+      const last4 = combined.match(/\*\s*(\d{4})|(?:המסתיים|מסתיים)\s*ב?[-\s]*(\d{4})/);
+      if (last4) addPart(`*${last4[1] || last4[2]}`);
+    }
+    const app = String(appName || "").trim();
+    if (app && !/^(התראה|בדיקה)$/.test(app)) addPart(app);
+    const details = parts.join(" • ");
+
+    // ---- שם החנות ----
     const explicitPatterns = [
       /(?:בבית\s*העסק|בית\s*עסק|בעסק|אצל)\s*[:\-]?\s*([^\n.,•|]+?)(?:\s+(?:בסך|על\s*סך|בכרטיס|בתאריך|בשעה|ב-|₪|\d+\s*ש)|$)/i,
+      /(?:עסקה|רכישה|חיוב|קנייה|תשלום)\s+(?:ב-|ב(?!סך|סכום)|אצל|ל-)\s*([^\n.,•|\d₪$€][^\n.,•|]{1,45}?)(?:\s+(?:בסך|על\s*סך|בכרטיס|באמצעות|בתאריך|בשעה|₪|\d)|[.,•|\n]|$)/i,
       /(?:עבור|למטרת)\s*[:\-]?\s*([^\n.,•|]+?)(?:\s+(?:בסך|בכרטיס|₪)|$)/i,
       /(?:₪|ש"ח|ש״ח|שח|שקל(?:ים)?|ILS|NIS|\$|€)\s+(?:ב-|ב|אצל|ל-|ל)([^\n.,•|\d][^\n.,•|]{1,45}?)(?:\s+(?:בכרטיס|באמצעות|בתאריך|בשעה|•)|$)/i,
-      /(?:at|to|from)\s+([A-Za-z0-9\u0590-\u05FF&' .-]{2,45}?)(?:\s+(?:with|using|on|•|\|)|$)/i
+      /(?:\bat|\bfrom)\s+([A-Za-z0-9\u0590-\u05FF&' .-]{2,45}?)(?:\s+(?:with|using|on|•|\|)|$)/i
     ];
-
-    for (const re of explicitPatterns) {
-      const m = combined.match(re);
-      if (m && m[1]) {
-        const candidate = cleanMerchantName(m[1]);
-        if (candidate && candidate.length >= 2 && !/^\d+$/.test(candidate)) {
-          return candidate;
+    for (const src of [cleanText, combined]) {
+      for (const re of explicitPatterns) {
+        const m = src.match(re);
+        if (m && m[1]) {
+          const cand = cleanMerchantName(m[1]);
+          if (merchantCandidateOk(cand)) return { purpose: cand, details };
         }
       }
     }
 
-    // 2) Google Wallet style: title is merchant name (e.g. "רמי לוי" or "Aroma") and text has amount
-    if (cleanTitle && !isGenericAppTitle(cleanTitle) && !extractAmountAndCurrency(cleanTitle)) {
-      const candidate = cleanMerchantName(cleanTitle);
-      if (candidate.length >= 2) return candidate;
+    // כותרת ההתראה היא שם החנות (Google Wallet וכד')
+    if (cleanTitle && !isGenericTitle(cleanTitle) && !extractAmountAndCurrency(cleanTitle)) {
+      const cand = cleanMerchantName(cleanTitle);
+      if (merchantCandidateOk(cand)) return { purpose: cand, details };
     }
 
-    // 3) Bit / PayBox style: "העברת 50 ₪ לדני כהן"
+    // "שם החנות: סכום" בתחילת הטקסט
+    const lead = cleanText.match(/^([^\n\d₪$€:•|]{2,40}?)\s*[:\-–•|]\s*(?:₪|\$|€)?\s*\d/);
+    if (lead && lead[1]) {
+      const cand = cleanMerchantName(lead[1]);
+      if (merchantCandidateOk(cand)) return { purpose: cand, details };
+    }
+
+    // Bit / PayBox: "העברת 50 ₪ לדני כהן"
     const transferMatch = combined.match(/(?:העברת|שילמת|שלחת)\s+[\d,.]+\s*(?:₪|ש"ח|ש״ח|שח)?\s*ל-?([^\n.,•|]{2,40})/i);
     if (transferMatch && transferMatch[1]) {
-      const candidate = cleanMerchantName(transferMatch[1]);
-      if (candidate.length >= 2) return `תשלום ל-${candidate}`;
+      const cand = cleanMerchantName(transferMatch[1]);
+      if (merchantCandidateOk(cand)) return { purpose: `תשלום ל-${cand}`, details };
     }
 
-    // 4) Fallback: app name or generic label
-    const appClean = cleanMerchantName(appName);
-    return appClean ? `קנייה (${appClean})` : "קנייה אוטומטית";
+    return { purpose: UNKNOWN_MERCHANT, details };
+  }
+
+  // ----- למידה: פרסומות / חיובים אמיתיים (נשמר מקומית + ב-financeLearn ב-Firebase) -----
+  const LEARN_KEY = "bnapp_fin_learn_v1";
+
+  function fnvHash(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(36);
+  }
+
+  function makeSignature(app, title, text) {
+    const norm = `${app || ""}|${title || ""}|${text || ""}`
+      .toLowerCase()
+      .replace(/[0-9]+(?:[.,][0-9]+)?/g, "#")
+      .replace(/[^\u0590-\u05ffa-z#| ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 90);
+    return "s" + fnvHash(norm);
+  }
+
+  function getLearn() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LEARN_KEY) || "{}");
+      return { allow: raw.allow || {}, ignore: raw.ignore || {} };
+    } catch {
+      return { allow: {}, ignore: {} };
+    }
+  }
+
+  function setLearn(learn) {
+    try { localStorage.setItem(LEARN_KEY, JSON.stringify(learn)); } catch {}
+  }
+
+  async function learnDecision(kind, sig) {
+    if (!sig) return;
+    const learn = getLearn();
+    const other = kind === "allow" ? "ignore" : "allow";
+    learn[kind][sig] = Date.now();
+    delete learn[other][sig];
+    setLearn(learn);
+    try {
+      const db = getDb();
+      if (db) {
+        await db.ref(`financeLearn/${kind}/${sig}`).set(Date.now());
+        await db.ref(`financeLearn/${other}/${sig}`).remove();
+      }
+    } catch (e) {
+      console.warn("learn sync failed:", e);
+    }
+  }
+
+  function mergeRemoteLearn(remote) {
+    if (!remote || typeof remote !== "object") return;
+    const learn = getLearn();
+    ["allow", "ignore"].forEach((k) => {
+      Object.entries(remote[k] || {}).forEach(([sig, ts]) => {
+        const other = k === "allow" ? "ignore" : "allow";
+        const localOther = Number(learn[other][sig] || 0);
+        if (Number(ts) >= localOther) {
+          learn[k][sig] = Number(ts) || Date.now();
+          delete learn[other][sig];
+        }
+      });
+    });
+    setLearn(learn);
   }
 
   function parsePaymentNotification(payload) {
@@ -670,14 +808,25 @@
 
     if (!fullText) return null;
 
-    // Filter out non-expense notifications (OTP, refunds, incoming money, declined)
+    const sig = makeSignature(appName, title, text);
+    const learn = getLearn();
+    if (learn.ignore[sig]) {
+      return { ignored: true, reason: "נלמד בעבר: זו לא הוצאה" };
+    }
+
+    // אימות / החזר / דחייה / הכנסה
     for (const re of IGNORE_PATTERNS) {
       if (re.test(fullText)) {
         return { ignored: true, reason: "התראה שאינה הוצאה (אימות/החזר/דחייה)" };
       }
     }
 
-    // Must look like a payment or contain currency
+    const strongCharge = STRONG_CHARGE.test(fullText);
+    const isAd = AD_PATTERNS.some((re) => re.test(fullText));
+    if (isAd && !strongCharge) {
+      return { ignored: true, reason: "נראית כפרסומת" };
+    }
+
     const hasHint = PAYMENT_HINT_PATTERNS.some((re) => re.test(fullText));
     if (!hasHint) {
       return { ignored: true, reason: "לא זוהה סכום תשלום" };
@@ -692,11 +841,13 @@
     const validTs = Number.isFinite(ts) && ts > 1600000000000 ? ts : Date.now();
     const parts = getIsraelDateParts(new Date(validTs));
 
-    const purpose = extractPurpose(title, text, appName);
+    const md = extractMerchantDetails(title, text, appName);
     const owner =
       payload.owner === "nana" || payload.owner === "shared" || payload.owner === "binyamin"
         ? payload.owner
         : getActiveUser();
+
+    const certain = strongCharge || learn.allow[sig] || (isPaymentAppName(appName) && /(₪|ש"ח|ש״ח|\$|€)/.test(fullText));
 
     return {
       ignored: false,
@@ -705,7 +856,11 @@
         time: parts.time,
         amount: money.amount,
         currency: money.currency,
-        purpose,
+        purpose: md.purpose,
+        details: md.details,
+        needsReview: md.purpose === UNKNOWN_MERCHANT,
+        pending: !certain,
+        sig,
         sourceApp: appName,
         rawText: fullText.slice(0, 350),
         owner,
@@ -714,7 +869,7 @@
     };
   }
 
-  // Deduplication: check if same amount & currency already recorded within 3 minutes
+  // מניעת כפילויות: אותו סכום+מטבע בתוך 3 דקות
   function findRecentDuplicate(parsedExpense) {
     const targetTs = Number(parsedExpense.createdAt || Date.now());
     for (const item of Object.values(state.expenses)) {
@@ -741,24 +896,445 @@
       const exp = parsed.expense;
       const dup = findRecentDuplicate(exp);
       if (dup) {
-        // If existing purpose was generic and new one is specific, upgrade it without duplicating
-        const existingIsGeneric = /^קנייה/.test(dup.purpose || "");
-        const newIsBetter = exp.purpose && !/^קנייה/.test(exp.purpose);
-        if (existingIsGeneric && newIsBetter) {
-          await saveExpense({ ...dup, purpose: exp.purpose });
+        // שדרוג רשומה קיימת בלי לשכפל: חנות ידועה / אישור חיוב / פירוט כרטיס
+        const patch = {};
+        if ((dup.purpose === UNKNOWN_MERCHANT || !dup.purpose) && exp.purpose !== UNKNOWN_MERCHANT) {
+          patch.purpose = exp.purpose;
+          patch.needsReview = false;
         }
+        if (dup.pending && !exp.pending) patch.pending = false;
+        if (exp.details && !String(dup.details || "").includes(exp.details)) {
+          patch.details = dup.details ? `${dup.details} • ${exp.details}` : exp.details;
+        }
+        if (Object.keys(patch).length) await saveExpense({ ...dup, ...patch });
         return { saved: false, duplicate: true, expense: dup };
       }
 
       const saved = await saveExpense(exp);
       if (!silent) {
-        notifyToast(`💰 נקלטה קנייה: ${formatAmount(saved.amount, saved.currency)} • ${saved.purpose}`);
+        if (saved.pending) {
+          notifyToast("❓ התקבלה הודעה לא ברורה – תישאלו עליה בסיכום היומי");
+        } else {
+          notifyToast(`💰 נקלטה קנייה: ${formatAmount(saved.amount, saved.currency)} • ${saved.purpose}`);
+          try { budgetWarnToast(saved); } catch {}
+        }
       }
       return { saved: true, expense: saved };
     } catch (e) {
       console.warn("ingestNotification error:", e);
       return { saved: false, error: e.message };
     }
+  }
+
+  // =========================================================
+  // תקציב חודשי: 10,000 ₪ (מתוכם 4,200 שכ"ד קבוע בצ'ק ב-10 לחודש)
+  // =========================================================
+  const BUDGET = { total: 10000, rent: 4200, rentDay: 10 };
+  BUDGET.variable = BUDGET.total - BUDGET.rent;
+
+  const fmt0 = (n) => `₪${Math.round(Number(n) || 0).toLocaleString("he-IL")}`;
+
+  function keyToUTC(dk) {
+    const [y, m, d] = String(dk).split("-").map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1);
+  }
+  function utcToKey(ms) {
+    const d = new Date(ms);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+  function addDaysKey(dk, n) { return utcToKey(keyToUTC(dk) + n * 86400000); }
+  function dowOf(dk) { return new Date(keyToUTC(dk)).getUTCDay(); }
+  function weekStartOf(dk) { return addDaysKey(dk, -dowOf(dk)); }
+  function monthStartOf(dk) { return String(dk).slice(0, 8) + "01"; }
+  function monthEndOf(dk) {
+    const [y, m] = String(dk).split("-").map(Number);
+    return utcToKey(Date.UTC(y, m, 0));
+  }
+  function daysBetween(a, b) { return Math.round((keyToUTC(b) - keyToUTC(a)) / 86400000); }
+
+  function isCounted(it) { return !!(it && it.date && !it.pending); }
+
+  // סכום הוצאות משתנות (בלי שכ"ד קבוע, שקלים בלבד) בטווח; "אישי" = שלי + חצי מהמשותף
+  function sumVariable(from, to) {
+    const r = { binyamin: 0, nana: 0, shared: 0, total: 0, count: 0 };
+    for (const it of Object.values(state.expenses)) {
+      if (!isCounted(it) || it.fixed) continue;
+      if ((it.currency || "ILS") !== "ILS") continue;
+      if (it.date < from || it.date > to) continue;
+      const amt = Number(it.amount) || 0;
+      const ow = ["binyamin", "nana", "shared"].includes(it.owner) ? it.owner : "binyamin";
+      r[ow] += amt;
+      r.total += amt;
+      r.count += 1;
+    }
+    r.personal = { binyamin: r.binyamin + r.shared / 2, nana: r.nana + r.shared / 2 };
+    return r;
+  }
+
+  // תקציב לשבוע שמתחיל ב-ws (ראשון): החודש נקבע לפי אמצע השבוע, ומה שנשאר מהחודש מחולק לשבועות שנותרו
+  function allowanceForWeek(ws) {
+    const mid = addDaysKey(ws, 3);
+    const mStart = monthStartOf(mid);
+    const mEnd = monthEndOf(mid);
+    const effStart = ws > mStart ? ws : mStart;
+    const spentBefore = effStart > mStart ? sumVariable(mStart, addDaysKey(effStart, -1)).total : 0;
+    const remaining = Math.max(0, BUDGET.variable - spentBefore);
+    const daysLeft = Math.max(1, daysBetween(effStart, mEnd) + 1);
+    const weeksLeft = Math.max(1, daysLeft / 7);
+    return Math.round(remaining / weeksLeft);
+  }
+
+  function pctOf(v, base) { return base > 0 ? Math.round((v / base) * 100) : (v > 0 ? 999 : 0); }
+
+  function weekInfo(dk) {
+    const ws = weekStartOf(dk);
+    const we = addDaysKey(ws, 6);
+    const upto = dk < we ? dk : we;
+    const allowance = allowanceForWeek(ws);
+    const per = allowance / 2;
+    const spent = sumVariable(ws, upto);
+    const day = sumVariable(dk, dk);
+    return {
+      ws, we, upto, allowance, perPerson: per, spent, day,
+      pct: { binyamin: pctOf(spent.personal.binyamin, per), nana: pctOf(spent.personal.nana, per), total: pctOf(spent.total, allowance) },
+      dayPct: { binyamin: pctOf(day.personal.binyamin, per), nana: pctOf(day.personal.nana, per) }
+    };
+  }
+
+  function nextWeekPlan(satKey) {
+    const ns = addDaysKey(satKey, 1);
+    const allowance = allowanceForWeek(ns);
+    return { ws: ns, allowance, perPerson: allowance / 2 };
+  }
+
+  function monthPace(dk) {
+    const mStart = monthStartOf(dk);
+    const dim = Number(monthEndOf(dk).slice(8, 10));
+    const dayNum = Number(String(dk).slice(8, 10));
+    const sp = sumVariable(mStart, dk);
+    const allowedByNow = Math.max(BUDGET.variable * (dayNum / dim), BUDGET.variable * 0.15);
+    const ratio = allowedByNow > 0 ? sp.total / allowedByNow : 0;
+    let level = "green";
+    if (sp.total > BUDGET.variable || ratio > 1.1) level = "red";
+    else if (ratio > 0.95) level = "amber";
+    let zeroDays = 0;
+    for (let i = 0; i < dayNum; i++) {
+      const k = addDaysKey(mStart, i);
+      if (sumVariable(k, k).count === 0) zeroDays += 1;
+    }
+    return {
+      level, ratio, dayNum, dim, zeroDays,
+      varSpent: sp.total, allowedByNow,
+      remaining: BUDGET.variable - sp.total
+    };
+  }
+
+  function paceChipHtml(p) {
+    const icon = p.level === "red" ? "🔴" : p.level === "amber" ? "🟠" : "🟢";
+    const label = p.level === "red" ? "חריגה בקצב" : p.level === "amber" ? "על הגבול" : "בקצב טוב";
+    return `<span class="fin-pace fin-pace-${p.level}">${icon} ${label}</span>`;
+  }
+
+  function budgetWarnings(info) {
+    const out = [];
+    [["binyamin", "בנימין"], ["nana", "ננה"]].forEach(([k, name]) => {
+      const p = info.spent.personal[k];
+      const per = info.perPerson;
+      const wp = info.pct[k];
+      const dp = info.dayPct[k];
+      if (wp >= 100) {
+        out.push({ level: "danger", text: `🚨 ${name}: חרגת מהתקציב השבועי (${fmt0(p)} מתוך ${fmt0(per)})` });
+      } else if (wp >= 80) {
+        out.push({ level: "warn", text: `⚠️ ${name}: ניצלת ${wp}% מהתקציב השבועי – נשארו רק ${fmt0(per - p)} עד סוף השבוע` });
+      }
+      if (dp >= 50 && wp < 100) {
+        out.push({ level: "warn", text: `⚠️ ${name}: היום הוצאת ${fmt0(info.day.personal[k])} – ${dp}% מהתקציב האישי לכל השבוע!` });
+      }
+    });
+    return out;
+  }
+
+  function budgetWarnToast(saved) {
+    if (!saved || saved.fixed || (saved.currency || "ILS") !== "ILS") return;
+    const info = weekInfo(saved.date);
+    const owners = saved.owner === "shared" ? ["binyamin", "nana"] : [saved.owner === "nana" ? "nana" : "binyamin"];
+    owners.forEach((k) => {
+      const wp = info.pct[k];
+      const level = wp >= 100 ? 100 : wp >= 80 ? 80 : 0;
+      if (!level) return;
+      const key = `bnapp_budget_warned_${info.ws}_${k}_${level}`;
+      try {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, "1");
+      } catch {}
+      const name = k === "nana" ? "ננה" : "בנימין";
+      notifyToast(level === 100 ? `🚨 ${name} חרגת מהתקציב השבועי!` : `⚠️ ${name}: ניצלת ${wp}% מהתקציב השבועי`);
+    });
+  }
+
+  function budgetBlockHtml(dateKey) {
+    const info = weekInfo(dateKey);
+    const pace = monthPace(dateKey);
+    const warns = budgetWarnings(info);
+    const rows = [["binyamin", "בנימין"], ["nana", "ננה"]]
+      .map(([k, name]) => {
+        const pct = info.pct[k];
+        const color = pct >= 100 ? "#ef4444" : pct >= 80 ? "#f59e0b" : "#22c55e";
+        return `
+          <div class="fin-budget-row">
+            <div class="fin-budget-row-top"><span>${name}</span><span dir="ltr">${fmt0(info.spent.personal[k])} / ${fmt0(info.perPerson)} (${Math.min(pct, 999)}%)</span></div>
+            <div class="fin-stat-bar light"><div class="fin-stat-bar-fill" style="width:${Math.min(100, pct)}%;background:${color};"></div></div>
+          </div>`;
+      }).join("");
+    const warnHtml = warns.map((w) => `<div class="fin-warn fin-warn-${w.level}">${escapeHtml(w.text)}</div>`).join("");
+    const monthWarn = pace.level === "red"
+      ? `<div class="fin-warn fin-warn-danger">🚨 החודש הוצאתם ${fmt0(pace.varSpent)} מתוך ${fmt0(BUDGET.variable)} (הקצב המותר עד היום: ${fmt0(pace.allowedByNow)})</div>`
+      : "";
+    return `
+      <div class="fin-budget-box">
+        <div class="fin-budget-title">🎯 תקציב השבוע: <strong dir="ltr">${fmt0(info.spent.total)} / ${fmt0(info.allowance)}</strong> ${paceChipHtml(pace)}</div>
+        ${rows}
+        <div class="fin-budget-note">כולל חצי מההוצאות המשותפות לכל אחד • שכ"ד לא נספר</div>
+        ${warnHtml}${monthWarn}
+      </div>`;
+  }
+
+  function budgetLineHtml(refKey) {
+    const p = monthPace(refKey);
+    return `${paceChipHtml(p)} <span>הוצאות משתנות: <strong dir="ltr">${fmt0(p.varSpent)}</strong> מתוך ${fmt0(BUDGET.variable)} (שכ"ד ${fmt0(BUDGET.rent)} בנפרד)</span> <span>• ימי 0₪: <strong>${p.zeroDays}</strong></span>`;
+  }
+
+  // ---- נתונים לסיכום שבועי ----
+  function categoryTotalsVariable(from, to) {
+    const map = {};
+    let total = 0;
+    for (const it of Object.values(state.expenses)) {
+      if (!isCounted(it) || it.fixed || (it.currency || "ILS") !== "ILS") continue;
+      if (it.date < from || it.date > to) continue;
+      const c = categoryOf(it);
+      const amt = Number(it.amount) || 0;
+      if (!map[c.key]) map[c.key] = { key: c.key, icon: c.icon, label: c.label, total: 0, count: 0 };
+      map[c.key].total += amt;
+      map[c.key].count += 1;
+      total += amt;
+    }
+    return { list: Object.values(map).sort((a, b) => b.total - a.total), total };
+  }
+
+  function smallSpenders(from, to) {
+    const groups = {};
+    for (const it of Object.values(state.expenses)) {
+      if (!isCounted(it) || it.fixed || (it.currency || "ILS") !== "ILS") continue;
+      if (it.date < from || it.date > to) continue;
+      const amt = Number(it.amount) || 0;
+      if (amt > 80 || !it.purpose || it.purpose === UNKNOWN_MERCHANT) continue;
+      const k = it.purpose.trim().toLowerCase();
+      if (!groups[k]) groups[k] = { name: it.purpose.trim(), count: 0, total: 0 };
+      groups[k].count += 1;
+      groups[k].total += amt;
+    }
+    const span = Math.max(1, daysBetween(from, to) + 1);
+    return Object.values(groups)
+      .filter((g) => g.count >= 3)
+      .map((g) => ({ ...g, monthly: (g.total / span) * 30 }))
+      .sort((a, b) => b.total - a.total);
+  }
+
+  function weeklyMoney(ws, we) {
+    const info = weekInfo(we);
+    return {
+      info,
+      spent: sumVariable(ws, we),
+      cats: categoryTotalsVariable(ws, we),
+      small: smallSpenders(ws, we),
+      pace: monthPace(we),
+      next: nextWeekPlan(we),
+      warns: budgetWarnings(info),
+      pending: pendingItems().length
+    };
+  }
+
+  // =========================================================
+  // שאלות לסיכום היומי: הודעות לא ברורות + חנות לא ידועה
+  // =========================================================
+  function pendingItems() {
+    return Object.values(state.expenses)
+      .filter((it) => it && it.pending)
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  }
+  function unknownItems() {
+    return Object.values(state.expenses)
+      .filter((it) => it && !it.pending && it.needsReview)
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  }
+
+  function reviewBoxHtml(limit = 3) {
+    const pend = pendingItems();
+    const unk = unknownItems();
+    const total = pend.length + unk.length;
+    if (!total) return "";
+    const rows = [];
+    pend.slice(0, limit).forEach((it) => {
+      const snippet = String(it.rawText || "").replace(/\s+/g, " ").slice(0, 80);
+      rows.push(`
+        <div class="fin-review-row" data-fin-rid="${escapeHtml(it.id)}">
+          <div class="fin-review-main"><strong dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</strong> <span>${escapeHtml(snippet)}</span></div>
+          <div class="fin-review-q">לא בטוח שזה חיוב אמיתי. האם זו הוצאה?</div>
+          <div class="fin-review-actions">
+            <input class="fin-review-input" type="text" placeholder="שם החנות (אם כן)" />
+            <button type="button" class="fin-rv-btn yes" data-fin-pending-yes="${escapeHtml(it.id)}">✅ כן, הוצאה</button>
+            <button type="button" class="fin-rv-btn no" data-fin-pending-no="${escapeHtml(it.id)}">🚫 פרסומת</button>
+          </div>
+        </div>`);
+    });
+    unk.slice(0, Math.max(0, limit - pend.length)).forEach((it) => {
+      rows.push(`
+        <div class="fin-review-row" data-fin-rid="${escapeHtml(it.id)}">
+          <div class="fin-review-main"><strong dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</strong> <span>${escapeHtml(it.details || it.sourceApp || "")}</span></div>
+          <div class="fin-review-q">לא הצלחתי לזהות את החנות. איפה זה היה?</div>
+          <div class="fin-review-actions">
+            <input class="fin-review-input" type="text" placeholder="שם החנות" />
+            <button type="button" class="fin-rv-btn yes" data-fin-name-save="${escapeHtml(it.id)}">💾 שמור</button>
+          </div>
+        </div>`);
+    });
+    const more = total > limit ? `<div class="fin-review-more">ועוד ${total - limit} ממתינות…</div>` : "";
+    return `
+      <div class="fin-review-box">
+        <div class="fin-review-title">❓ צריך את עזרתך (${total})</div>
+        ${rows.join("")}${more}
+      </div>`;
+  }
+
+  async function handleReviewClick(e) {
+    const t = e.target;
+    if (!t || !t.closest) return false;
+    const yes = t.closest("[data-fin-pending-yes]");
+    const no = t.closest("[data-fin-pending-no]");
+    const save = t.closest("[data-fin-name-save]");
+    if (!yes && !no && !save) return false;
+
+    const btn = yes || no || save;
+    const id = btn.dataset.finPendingYes || btn.dataset.finPendingNo || btn.dataset.finNameSave;
+    const exp = state.expenses[id];
+    const row = btn.closest(".fin-review-row");
+    const dayHost = btn.closest("[data-fin-day]");
+    const name = (row?.querySelector(".fin-review-input")?.value || "").trim();
+    if (!exp) return true;
+
+    try {
+      if (yes) {
+        await saveExpense({ ...exp, pending: false, purpose: name || exp.purpose || UNKNOWN_MERCHANT, needsReview: !name && (!exp.purpose || exp.purpose === UNKNOWN_MERCHANT) });
+        await learnDecision("allow", exp.sig);
+        notifyToast("✅ נרשם כהוצאה – ואלמד מזה להבא");
+      } else if (no) {
+        await deleteExpense(id);
+        await learnDecision("ignore", exp.sig);
+        notifyToast("🚫 נמחק – הודעות כאלה יתעלמו להבא");
+      } else if (save) {
+        if (!name) { notifyToast("כתוב את שם החנות"); return true; }
+        await saveExpense({ ...exp, purpose: name, needsReview: false });
+        notifyToast("💾 נשמר");
+      }
+    } catch (err) {
+      console.warn("review action failed:", err);
+    }
+
+    const dk = dayHost?.dataset.finDay;
+    if (dk && typeof window.renderDailySummaryModal === "function") {
+      try { window.renderDailySummaryModal(dk); } catch {}
+    }
+    return true;
+  }
+
+  // =========================================================
+  // שכר דירה קבוע: רשומה אוטומטית ב-10 לחודש (לא נספרת בתקציב המשתנה)
+  // =========================================================
+  const RENT_SKIP_KEY = "bnapp_rent_skipped";
+  function getRentSkipped() {
+    try { return new Set(JSON.parse(localStorage.getItem(RENT_SKIP_KEY) || "[]")); } catch { return new Set(); }
+  }
+  function addRentSkipped(id) {
+    try {
+      const s = getRentSkipped();
+      s.add(id);
+      localStorage.setItem(RENT_SKIP_KEY, JSON.stringify(Array.from(s)));
+    } catch {}
+  }
+
+  function ensureRentRecord() {
+    try {
+      const today = getIsraelDateParts().date;
+      if (Number(today.slice(8, 10)) < BUDGET.rentDay) return;
+      const mk = today.slice(0, 7);
+      const id = `rent_${mk}`;
+      if (state.expenses[id] || getRentSkipped().has(id)) return;
+      saveExpense({
+        id,
+        amount: BUDGET.rent,
+        date: `${mk}-${String(BUDGET.rentDay).padStart(2, "0")}`,
+        time: "09:00",
+        purpose: "שכר דירה (צ'ק)",
+        category: "home",
+        details: "חיוב קבוע חודשי",
+        sourceApp: "קבוע",
+        owner: "shared",
+        fixed: true
+      });
+    } catch (e) {
+      console.warn("ensureRentRecord failed:", e);
+    }
+  }
+
+  // =========================================================
+  // תיקון רטרואקטיבי: חיובים ישנים שנרשמו עם שם כרטיס בכותרת
+  // =========================================================
+  function retroFixExpenses() {
+    try {
+      const updates = {};
+      let changed = false;
+      for (const [id, it] of Object.entries(state.expenses)) {
+        if (!it || it.fixed || it.retroV === 2 || !it.rawText) continue;
+        const p = String(it.purpose || "");
+        const bad = !p || /^קנייה( \(|$)/.test(p) || p === "קנייה אוטומטית" || isCardLike(p) || isGenericTitle(p);
+        if (!bad) continue;
+        const nl = String(it.rawText).indexOf("\n");
+        const title = nl >= 0 ? it.rawText.slice(0, nl) : "";
+        const text = nl >= 0 ? it.rawText.slice(nl + 1) : it.rawText;
+        const md = extractMerchantDetails(title, text, it.sourceApp);
+        const oldDetail = isCardLike(p) || isGenericTitle(p) ? p : "";
+        const details = [md.details, oldDetail && !md.details.includes(oldDetail) ? oldDetail : ""].filter(Boolean).join(" • ");
+        const rec = {
+          ...it,
+          purpose: md.purpose,
+          details: details || it.details || "",
+          needsReview: md.purpose === UNKNOWN_MERCHANT,
+          retroV: 2,
+          updatedAt: Date.now()
+        };
+        state.expenses[id] = rec;
+        updates[`expenses/${id}`] = rec;
+        changed = true;
+      }
+      if (changed) {
+        saveLocal();
+        const db = getDb();
+        if (db) db.ref().update(updates).catch((e) => console.warn("retro sync failed", e));
+        renderAll();
+      }
+    } catch (e) {
+      console.warn("retroFixExpenses failed:", e);
+    }
+  }
+
+  function dailyCardHtml(dateKey) {
+    let core = "";
+    try { core = dailyCardCore(dateKey); } catch (e) { console.warn(e); }
+    let budget = "";
+    try { budget = budgetBlockHtml(dateKey); } catch (e) { console.warn(e); }
+    let review = "";
+    try { review = reviewBoxHtml(3); } catch (e) { console.warn(e); }
+    return `<div data-fin-day="${escapeHtml(dateKey)}">${core}${budget}${review}</div>`;
   }
 
   // -------------------------
@@ -771,6 +1347,12 @@
 
     state.listenersAttached = true;
 
+    try {
+      db.ref("financeLearn").on("value", (snap) => mergeRemoteLearn(snap.val()), (err) => console.warn("learn listener error:", err));
+    } catch (e) {
+      console.warn("learn subscribe error:", e);
+    }
+
     // 1) Listen to expenses/
     try {
       db.ref("expenses").on(
@@ -779,6 +1361,10 @@
           const val = snap.val();
           if (val && typeof val === "object") {
             mergeExpenseMap(val);
+          }
+          if (!state.firstRemoteDone) {
+            state.firstRemoteDone = true;
+            setTimeout(() => { retroFixExpenses(); ensureRentRecord(); }, 800);
           }
         },
         (err) => console.warn("Finance expenses listener error:", err)
@@ -860,7 +1446,7 @@
 
     return Object.values(state.expenses)
       .filter((item) => {
-        if (!item || !item.date || !item.date.startsWith(prefix)) return false;
+        if (!item || !item.date || item.pending || !item.date.startsWith(prefix)) return false;
 
         if (state.ownerFilter === "mine" && activeUser !== "shared") {
           if (item.owner !== activeUser) return false;
@@ -887,7 +1473,7 @@
     const activeUser = getActiveUser();
     return Object.values(state.expenses)
       .filter((item) => {
-        if (!item || item.date !== dateKey) return false;
+        if (!item || item.pending || item.date !== dateKey) return false;
         if (state.ownerFilter === "mine" && activeUser !== "shared") {
           return item.owner === activeUser;
         }
@@ -943,6 +1529,18 @@
           : `${items.length} קניות החודש`;
     }
 
+    const budgetEl = el("financeBudgetLine");
+    if (budgetEl) {
+      const nowP = getIsraelDateParts();
+      const isCurrent = state.viewYear === nowP.year && state.viewMonth === nowP.month;
+      const ref = isCurrent ? nowP.date : monthEndOf(`${state.viewYear}-${String(state.viewMonth + 1).padStart(2, "0")}-01`);
+      try { budgetEl.innerHTML = budgetLineHtml(ref); } catch (e) { budgetEl.innerHTML = ""; }
+    }
+    const pendEl = el("financePendingBox");
+    if (pendEl) {
+      try { pendEl.innerHTML = reviewBoxHtml(3); } catch (e) { pendEl.innerHTML = ""; }
+    }
+
     // Sync owner filter buttons
     const ownerWrap = el("financeOwnerFilter");
     if (ownerWrap) {
@@ -967,8 +1565,8 @@
         const dateText = formatDisplayDate(item.date);
         const timeText = item.time ? ` • ${item.time}` : "";
         const srcBadge = item.sourceApp && item.sourceApp !== "ידני"
-          ? `<span class="fin-badge fin-badge-auto">⚡ ${escapeHtml(item.sourceApp)}</span>`
-          : `<span class="fin-badge">✏️ ידני</span>`;
+          ? `<span class="fin-badge fin-badge-auto">${item.details ? "💳 " + escapeHtml(item.details) : "⚡ " + escapeHtml(item.sourceApp)}</span>`
+          : `<span class="fin-badge">${item.details ? "💳 " + escapeHtml(item.details) : "✏️ ידני"}</span>`;
         const ownerBadge = `<span class="fin-badge fin-badge-owner">${escapeHtml(ownerLabel(item.owner))}</span>`;
 
         return `
@@ -1265,7 +1863,7 @@
     const NB = 3;  // מספר מודגש 0.00
     const B = 4;   // טקסט מודגש
 
-    const all = Object.values(state.expenses).filter((it) => it && it.date)
+    const all = Object.values(state.expenses).filter((it) => it && it.date && !it.pending)
       .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.time || "").localeCompare(String(a.time || "")));
 
     // --- גיליון 1: סיכום חודשי ---
@@ -1333,16 +1931,16 @@
     // --- גיליון 3: פירוט כל העסקאות ---
     const det = [[
       { v: "תאריך", s: H }, { v: "שעה", s: H }, { v: "סכום", s: H }, { v: "מטבע", s: H },
-      { v: "מטרה / בית עסק", s: H }, { v: "נושא", s: H }, { v: "משתמש", s: H }, { v: "מקור", s: H }
+      { v: "מטרה / בית עסק", s: H }, { v: "נושא", s: H }, { v: "משתמש", s: H }, { v: "מקור", s: H }, { v: "פירוט / כרטיס", s: H }
     ]];
     all.forEach((it) => {
       const c = categoryOf(it);
-      det.push([it.date, it.time || "", { v: Number(it.amount) || 0, s: N }, it.currency || "ILS", it.purpose || "", `${c.icon} ${c.label}`, ownerLabel(it.owner), it.sourceApp || ""]);
+      det.push([it.date, it.time || "", { v: Number(it.amount) || 0, s: N }, it.currency || "ILS", it.purpose || "", `${c.icon} ${c.label}`, ownerLabel(it.owner), it.sourceApp || "", it.details || ""]);
     });
     if (all.length) {
       det.push([{ v: "סה״כ ₪ (שקלים בלבד)", s: B }, "", { v: Math.round(grand * 100) / 100, s: NB, f: `SUMIF(D2:D${all.length + 1},"ILS",C2:C${all.length + 1})` }]);
     }
-    const w3 = [12, 8, 12, 8, 30, 20, 10, 18];
+    const w3 = [12, 8, 12, 8, 30, 20, 10, 18, 30];
 
     const sheets = [
       { name: "סיכום חודשי", xml: sheetXml(sum1, w1) },
@@ -1435,6 +2033,10 @@
     document.addEventListener("click", (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
+      if (t.closest("[data-fin-pending-yes],[data-fin-pending-no],[data-fin-name-save]")) {
+        handleReviewClick(e);
+        return;
+      }
       const opener = t.closest("[data-fin-open]");
       if (opener) {
         openDetail(opener.dataset.from, opener.dataset.to, opener.dataset.cat || "", opener.dataset.owner || "all");
@@ -1476,6 +2078,7 @@
           amount,
           purpose: purpose || "קנייה כללית",
           category: el("finCategoryInput") ? el("finCategoryInput").value : undefined,
+          needsReview: purpose && purpose !== UNKNOWN_MERCHANT ? false : undefined,
           date,
           time,
           owner,
@@ -1559,6 +2162,8 @@
     loadLocal();
     bindUI();
     renderFinanceScreen();
+    retroFixExpenses();
+    setTimeout(ensureRentRecord, 7000);
     checkUrlDeepLink();
 
     // Attach Firebase listeners once Firebase app is initialized by app.js
@@ -1577,6 +2182,16 @@
     onUserChange: () => renderAll(),
     renderDaySummary,
     summarize,
+    weekInfo,
+    monthPace,
+    nextWeekPlan,
+    weeklyMoney,
+    budgetBlockHtml,
+    reviewBoxHtml,
+    pendingItems,
+    unknownItems,
+    BUDGET,
+    fmt0,
     exportExcel,
     buildExcelBlob,
     categoryOf,

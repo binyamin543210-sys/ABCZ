@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-11-routine-excel';
+const CACHE_NAME = 'bnapp-v4-9-12-budget-weekly';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -24,6 +24,7 @@ self.addEventListener('install', (event) => {
         './manifest.webmanifest',
         './singersProfiles.js',
         './finance.js',
+        './weeklySummary.js',
         './favicon.ico',
         './icon-192.png',
         './icon-512.png'

@@ -87,6 +87,17 @@ public class PaymentNotificationService extends NotificationListenerService {
             Pattern.CASE_INSENSITIVE
     );
 
+    // פרסומות / שיווק – נחסמות במכשיר אלא אם יש סימן חיוב חד-משמעי
+    private static final Pattern AD_PATTERN = Pattern.compile(
+            "(https?://|www\\.|bit\\.ly|להסרה|הסר(ה|ו)?\\s*מ|השב\\s*הסר|unsubscribe|מבצע|הטבה|הטבות|קופון|הנחה|הנחות|עד\\s*גמר\\s*המלאי|סוף\\s*עונה|משלוח\\s*חינם|מועדון\\s*לקוחות|\\d+\\s*%|החל\\s*מ-?|רק\\s*ב-?\\s*\\d)",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern STRONG_PATTERN = Pattern.compile(
+            "(אושרה\\s*עסקה|עסקה\\s*אושרה|בוצעה\\s*עסקה|בוצעה\\s*רכישה|חויב|חיוב\\s*(בסך|על\\s*סך|בכרטיס)|שילמת|העברת\\s*(\\d|₪)|בוצע\\s*תשלום|תשלום\\s*(בסך|בוצע|אושר)|רכישה\\s*בסך|charged|you\\s*paid|payment\\s*of|purchase\\s*of|\\*\\d{4})",
+            Pattern.CASE_INSENSITIVE
+    );
+
     private static String lastFingerprint = "";
     private static long lastFingerprintTime = 0L;
 
@@ -173,16 +184,29 @@ public class PaymentNotificationService extends NotificationListenerService {
             return;
         }
 
-        if (isStrictPkg) {
-            // For GMS (Google Play Services) and SMS: require currency sign
-            // For SMS also require a charge keyword so private messages are never sent
+        boolean strong = STRONG_PATTERN.matcher(combined).find();
+        boolean isAd = AD_PATTERN.matcher(combined).find();
+        boolean isSms = pkg.equals("com.google.android.apps.messaging") || pkg.equals("com.samsung.android.messaging");
+
+        // פרסומת בלי סימן חיוב חד-משמעי – לא נשלחת בכלל
+        if (isAd && !strong) {
+            if (isKnownPaymentApp || hasCurrency) {
+                appendDiag(this, "🚫 פרסומת נחסמה: " + pkg);
+            }
+            return;
+        }
+
+        if (pkg.equals("com.google.android.gms")) {
+            // Google Wallet / Tap & Pay: חייב סימן מטבע
             if (!hasCurrency) return;
-            if (!pkg.equals("com.google.android.gms") && !hasKeyword) return;
+        } else if (isSms) {
+            // SMS: חייב מטבע + מילת חיוב. אם האפליקציה לא בטוחה – היא תישאל בסיכום היומי וילמד מהתשובה
+            if (!hasCurrency || !hasKeyword) return;
         } else if (isKnownPaymentApp) {
             if (!hasCurrency && !hasKeyword) return;
         } else {
-            // Unknown app: ONLY accept if it has BOTH currency sign AND explicit charge keyword (e.g. a bank/card app with a new package name)
-            if (!hasCurrency || !hasKeyword) return;
+            // אפליקציות לא מוכרות (חנויות וכד') לא נקלטות – בתי עסק לא שולחים התראת חיוב
+            return;
         }
 
         // Prevent rapid duplicate fire for same notification update

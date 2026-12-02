@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
 
         // Header
         TextView title = new TextView(this);
-        title.setText("💰 BNAPP כספים אוטומטי (v1.1)");
+        title.setText("💰 BNAPP כספים אוטומטי (v1.2)");
         title.setTextSize(21f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);

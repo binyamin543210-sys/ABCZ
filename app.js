@@ -11010,6 +11010,12 @@ async function startWeeklyPlanningFlow() {
     for (let i = today.getDay(); i >= 0; i--) {
       weekKeys.push(dateKeyFromDate(addDaysToDate(today, -i)));
     }
+    try {
+      await new Promise((resolve) => {
+        if (window.BNAPPWeekly && typeof window.BNAPPWeekly.show === "function") window.BNAPPWeekly.show(resolve);
+        else resolve();
+      });
+    } catch (e) { console.warn("weekly summary", e); }
     await new Promise((resolve) =>
       openUnfinishedReviewModal({
         title: "📋 סיכום שבועי – משימות שלא בוצעו",
