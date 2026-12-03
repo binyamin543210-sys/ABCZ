@@ -1273,7 +1273,7 @@
     const btn = yes || no || save;
     const id = btn.dataset.finPendingYes || btn.dataset.finPendingNo || btn.dataset.finNameSave;
     const exp = state.expenses[id];
-    const row = btn.closest(".fin-review-row");
+    const row = btn.closest(".fin-rv2-row") || btn.closest(".fin-review-row");
     const dayHost = btn.closest("[data-fin-day]");
     const name = (row?.querySelector(".fin-review-input")?.value || "").trim();
     if (!exp) return true;
