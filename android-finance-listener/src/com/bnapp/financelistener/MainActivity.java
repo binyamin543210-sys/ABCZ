@@ -11,7 +11,12 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.service.notification.NotificationListenerService;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -48,7 +53,7 @@ public class MainActivity extends Activity {
 
         // Header
         TextView title = new TextView(this);
-        title.setText("💰 BNAPP כספים אוטומטי (v1.2)");
+        title.setText("💰 BNAPP כספים אוטומטי (v1.3)");
         title.setTextSize(21f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
@@ -197,6 +202,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        try {
+            if (Build.VERSION.SDK_INT >= 24 && isListenerEnabled()) {
+                NotificationListenerService.requestRebind(new ComponentName(this, PaymentNotificationService.class));
+            }
+        } catch (Exception ignored) {}
+        PaymentNotificationService.flushQueue(this);
         refreshUI();
     }
 
@@ -220,7 +231,11 @@ public class MainActivity extends Activity {
             statusText.setText("⏸️ הקליטה האוטומטית מושהית כרגע");
             statusText.setTextColor(Color.parseColor("#94A3B8"));
         } else {
-            statusText.setText("✅ מחובר ופעיל! כל קנייה נקלטת אוטומטית");
+            long last = prefs.getLong("last_any", 0L);
+            String lastTxt = last > 0
+                    ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(last))
+                    : "עדיין לא התקבלה";
+            statusText.setText("✅ מחובר ופעיל! כל קנייה נקלטת אוטומטית\n🔔 התראה אחרונה שהמכשיר ראה: " + lastTxt);
             statusText.setTextColor(Color.parseColor("#34D399"));
         }
 

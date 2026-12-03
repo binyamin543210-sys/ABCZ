@@ -94,7 +94,7 @@ public class PaymentNotificationService extends NotificationListenerService {
     );
 
     private static final Pattern STRONG_PATTERN = Pattern.compile(
-            "(אושרה\\s*עסקה|עסקה\\s*אושרה|בוצעה\\s*עסקה|בוצעה\\s*רכישה|חויב|חיוב\\s*(בסך|על\\s*סך|בכרטיס)|שילמת|העברת\\s*(\\d|₪)|בוצע\\s*תשלום|תשלום\\s*(בסך|בוצע|אושר)|רכישה\\s*בסך|charged|you\\s*paid|payment\\s*of|purchase\\s*of|\\*\\d{4})",
+            "(אושרה\\s*עסקה|עסקה\\s*אושרה|בוצעה\\s*עסקה|בוצעה\\s*רכישה|חויב|חיוב\\s*(בסך|על\\s*סך|בכרטיס)|שילמת|העברת\\s*(\\d|₪)|בוצע\\s*תשלום|תשלום\\s*(בסך|בוצע|אושר)|רכישה\\s*בסך|charged|you\\s*paid|payment\\s*of|purchase\\s*of|[*•]+\\s*\\d{4}|עסקה\\s*בסך)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -105,6 +105,18 @@ public class PaymentNotificationService extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         appendDiag(this, "🟢 השירות התחבר למערכת ההתראות");
+        flushQueue(this);
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        appendDiag(this, "🔴 השירות התנתק – מנסה להתחבר מחדש");
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                NotificationListenerService.requestRebind(new android.content.ComponentName(this, PaymentNotificationService.class));
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -116,6 +128,7 @@ public class PaymentNotificationService extends NotificationListenerService {
 
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(getPackageName())) return;
+        try { prefs.edit().putLong("last_any", System.currentTimeMillis()).apply(); } catch (Exception ignored) {}
 
         Notification notif = sbn.getNotification();
         if (notif == null) return;
@@ -189,7 +202,7 @@ public class PaymentNotificationService extends NotificationListenerService {
         boolean isSms = pkg.equals("com.google.android.apps.messaging") || pkg.equals("com.samsung.android.messaging");
 
         // פרסומת בלי סימן חיוב חד-משמעי – לא נשלחת בכלל
-        if (isAd && !strong) {
+        if (isAd && !strong && !pkg.equals("com.google.android.gms") && !pkgLower.contains("wallet")) {
             if (isKnownPaymentApp || hasCurrency) {
                 appendDiag(this, "🚫 פרסומת נחסמה: " + pkg);
             }
@@ -230,7 +243,7 @@ public class PaymentNotificationService extends NotificationListenerService {
     private String getExtraString(Bundle extras, String key) {
         try {
             CharSequence cs = extras.getCharSequence(key);
-            return cs != null ? cs.toString().trim() : "";
+            return cs != null ? cs.toString().replaceAll("[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "").trim() : "";
         } catch (Exception e) {
             return "";
         }
@@ -246,6 +259,63 @@ public class PaymentNotificationService extends NotificationListenerService {
         return pkg;
     }
 
+    private static final String KEY_QUEUE = "send_queue";
+
+    private static boolean postJson(JSONObject json) {
+        HttpURLConnection conn = null;
+        try {
+            byte[] body = json.toString().getBytes(StandardCharsets.UTF_8);
+            URL url = new URL(WEBHOOK_URL);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static synchronized void enqueue(Context ctx, JSONObject json) {
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString(KEY_QUEUE, "[]"));
+            if (arr.length() >= 50) return;
+            arr.put(json);
+            prefs.edit().putString(KEY_QUEUE, arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    // נקרא מתוך ה-EXECUTOR (אותו תהליך) – שולח הודעות שנשמרו כשלא הייתה רשת
+    private static synchronized void flushQueueSync(Context ctx) {
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString(KEY_QUEUE, "[]"));
+            if (arr.length() == 0) return;
+            org.json.JSONArray left = new org.json.JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (!postJson(o)) left.put(o);
+            }
+            prefs.edit().putString(KEY_QUEUE, left.toString()).apply();
+            int sent = arr.length() - left.length();
+            if (sent > 0) appendLog(ctx, "🔁 נשלחו " + sent + " הודעות שהמתינו לרשת");
+        } catch (Exception ignored) {}
+    }
+
+    public static void flushQueue(Context ctx) {
+        final Context appCtx = ctx.getApplicationContext();
+        EXECUTOR.execute(() -> flushQueueSync(appCtx));
+    }
+
     public static void sendToFirebase(
             Context ctx,
             String title,
@@ -257,7 +327,6 @@ public class PaymentNotificationService extends NotificationListenerService {
     ) {
         final Context appCtx = ctx.getApplicationContext();
         EXECUTOR.execute(() -> {
-            HttpURLConnection conn = null;
             try {
                 JSONObject json = new JSONObject();
                 json.put("title", title);
@@ -266,30 +335,17 @@ public class PaymentNotificationService extends NotificationListenerService {
                 json.put("owner", owner);
                 json.put("receivedAt", receivedAt);
 
-                byte[] body = json.toString().getBytes(StandardCharsets.UTF_8);
-
-                URL url = new URL(WEBHOOK_URL);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body);
-                }
-
-                int code = conn.getResponseCode();
-                String summary = (code >= 200 && code < 300 ? "✅ נשלח" : "⚠️ שגיאה " + code)
+                boolean ok = postJson(json);
+                String summary = (ok ? "✅ נשלח" : "⏳ אין רשת – נשמר ויישלח מאוחר יותר")
                         + " [" + appName + "] "
                         + (title.isEmpty() ? text : title + " — " + text);
                 appendLog(appCtx, summary);
+                if (ok) flushQueueSync(appCtx);
+                else enqueue(appCtx, json);
             } catch (Exception e) {
                 Log.w(TAG, "Failed sending expense", e);
-                appendLog(appCtx, "❌ שגיאת רשת: " + e.getMessage());
+                appendLog(appCtx, "❌ שגיאה: " + e.getMessage());
             } finally {
-                if (conn != null) conn.disconnect();
                 if (onDone != null) onDone.run();
             }
         });

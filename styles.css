@@ -3106,3 +3106,103 @@ body.dark .fin-pace-red { color: #fca5a5; }
   background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.45);
 }
 .ws-idea { margin-top: 6px; padding: 8px 10px; border-radius: 11px; font-size: 0.82rem; line-height: 1.45; background: var(--bg-elevated-soft); border: 1px solid var(--border-subtle); color: var(--text); }
+
+
+/* =========================================================
+   FINANCE PAGE v2 – עיצוב חדש (מסך אחד, גלילה רק ברשימה)
+   ========================================================= */
+.fin2 { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 7px; }
+.fin2-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
+.fin2-nav {
+  flex: 0 0 34px; height: 34px; border-radius: 12px; border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated); color: var(--text); font-size: 1.15rem; font-weight: 800; cursor: pointer; padding: 0;
+}
+.fin2-month { flex: 1 1 auto; text-align: center; font-weight: 800; font-size: 0.98rem; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.25); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin2-tools { display: flex; gap: 5px; flex: 0 0 auto; }
+.fin2-ico {
+  width: 34px; height: 34px; border-radius: 12px; border: 1px solid rgba(255,255,255,.28);
+  background: rgba(255,255,255,.18); color: #fff; font-size: 0.95rem; cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.fin2-ico:active, .fin2-nav:active { transform: scale(.94); }
+.fin2-search { flex: 0 0 auto; }
+
+.fin2-hero {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border-radius: 18px; color: var(--text);
+  background: linear-gradient(135deg, var(--bg-elevated), var(--bg-elevated-soft));
+  border: 1px solid var(--border-subtle); box-shadow: var(--shadow-soft);
+}
+.fin2-hero-main { display: flex; flex-direction: column; min-width: 0; }
+.fin2-total { font-size: 1.55rem; font-weight: 900; letter-spacing: -0.02em; direction: ltr; unicode-bidi: isolate; text-align: right; line-height: 1.1; }
+.fin2-count { font-size: 0.72rem; color: var(--text-soft); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin2-budget { flex: 1 1 52%; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.fin2-bud-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.74rem; }
+.fin2-bud-txt { color: var(--text-soft); white-space: nowrap; }
+.fin2-bud-txt strong { color: var(--text); }
+.fin2-bud-bar { position: relative; height: 8px; border-radius: 999px; background: rgba(100,116,139,.28); overflow: visible; }
+.fin2-bud-bar i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 999px; transition: width .3s ease; }
+.fin2-bud-bar b { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); opacity: .55; border-radius: 2px; }
+.fin2-bud-sub { font-size: 0.66rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.fin2-pills { flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.fin2-pill {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px; border-radius: 13px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.14); color: #fff; font-family: inherit;
+}
+.fin2-pill span { font-size: 0.7rem; font-weight: 700; opacity: .92; }
+.fin2-pill strong { font-size: 0.82rem; font-weight: 900; direction: ltr; unicode-bidi: isolate; }
+.fin2-pill.active { background: var(--bg-elevated); color: var(--text); border-color: transparent; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+
+.fin2-chips { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 1px; }
+.fin2-chips::-webkit-scrollbar { display: none; }
+.fin2-chips.hidden { display: none; }
+.fin2-chip {
+  flex: 0 0 auto; padding: 5px 11px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+  border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.14); color: #fff; font-family: inherit;
+}
+.fin2-chip.active { background: var(--bg-elevated); color: var(--text); border-color: transparent; }
+
+.fin2-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 5px; padding-bottom: 14px; }
+.fin2-day {
+  position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: baseline;
+  padding: 4px 6px; margin-top: 2px; font-size: 0.74rem; font-weight: 800; color: #fff;
+  background: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,0)); border-radius: 8px;
+}
+.fin2-day strong { direction: ltr; unicode-bidi: isolate; }
+.fin2-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-radius: 14px; cursor: pointer;
+  background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text);
+}
+.fin2-item:active { transform: scale(.985); }
+.fin2-cat { flex: 0 0 34px; height: 34px; border-radius: 11px; border: 1px solid; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; }
+.fin2-main { flex: 1 1 auto; min-width: 0; }
+.fin2-name { font-weight: 800; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin2-name.unknown { color: var(--text-soft); font-style: italic; }
+.fin2-sub { font-size: 0.68rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.fin2-amt { flex: 0 0 auto; font-weight: 900; font-size: 0.95rem; direction: ltr; unicode-bidi: isolate; }
+
+/* שאלות על רכישות – קטנות ומקופלות */
+.fin-rv2 { flex: 0 0 auto; margin: 0; border-radius: 12px; color: var(--text); background: rgba(168,85,247,.14); border: 1px solid rgba(168,85,247,.45); }
+.fin-rv2 > summary { cursor: pointer; list-style: none; padding: 6px 11px; font-size: 0.78rem; font-weight: 800; }
+.fin-rv2 > summary::-webkit-details-marker { display: none; }
+.fin-rv2 > summary::after { content: " ▾"; opacity: .7; }
+.fin-rv2[open] > summary::after { content: " ▴"; }
+.fin-rv2-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 5px 9px; border-top: 1px dashed rgba(148,163,184,.4); font-size: 0.74rem; }
+.fin-rv2-amt { font-weight: 900; direction: ltr; unicode-bidi: isolate; }
+.fin-rv2-txt { flex: 1 1 80px; min-width: 0; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin-rv2-q { font-weight: 800; color: var(--text); }
+.fin-rv2-input { flex: 1 1 90px; max-width: 150px; padding: 4px 8px; font-size: 0.76rem; }
+.fin-rv2-btn { border: none; border-radius: 9px; width: 30px; height: 28px; font-size: 0.9rem; font-weight: 900; font-family: inherit; cursor: pointer; color: #fff; padding: 0; }
+.fin-rv2-btn.yes { background: #16a34a; }
+.fin-rv2-btn.no { background: rgba(239,68,68,.92); }
+#financePendingBox { flex: 0 0 auto; }
+#financePendingBox:empty { display: none; }
+.fin-day-card .fin-rv2, [data-fin-day] .fin-rv2 { margin: 8px 0; }
+
+/* אבחון הודעות שנדחו */
+.fin-ign-details { border: 1px dashed var(--border-subtle); border-radius: 10px; padding: 6px 10px; }
+.fin-ign-list { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+.fin-ign-row { padding: 5px 8px; border-radius: 8px; background: var(--bg-elevated-soft); border: 1px solid var(--border-subtle); }
+.fin-ign-top { font-size: 0.72rem; color: var(--text); }
+.fin-ign-txt { font-size: 0.7rem; color: var(--text-soft); word-break: break-word; }

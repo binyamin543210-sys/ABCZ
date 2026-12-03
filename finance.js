@@ -20,6 +20,7 @@
       try { return localStorage.getItem(LS_OWNER_FILTER_KEY) || "all"; } catch { return "all"; }
     })(),
     searchQuery: "",
+    catFilter: "",
     editingId: null,
     listenersAttached: false,
     processingInboxKeys: new Set()
@@ -499,6 +500,7 @@
       pending: item.pending !== undefined ? !!item.pending : !!existing?.pending,
       needsReview: item.needsReview !== undefined ? !!item.needsReview : !!existing?.needsReview,
       fixed: item.fixed !== undefined ? !!item.fixed : !!existing?.fixed,
+      autoIgnored: item.autoIgnored !== undefined ? !!item.autoIgnored : !!existing?.autoIgnored,
       sig: item.sig !== undefined ? String(item.sig || "") : String(existing?.sig || ""),
       retroV: item.retroV !== undefined ? item.retroV : (existing?.retroV || 0),
       sourceApp: String(item.sourceApp || "ידני").trim(),
@@ -605,7 +607,7 @@
   ];
 
   // סימנים חד-משמעיים לחיוב אמיתי
-  const STRONG_CHARGE = /(אושרה\s*עסקה|עסקה\s*אושרה|בוצעה\s*עסקה|בוצעה\s*רכישה|חויב|חויבת|חיוב\s*(?:בסך|על\s*סך|בכרטיס|ב-)|שילמת|העברת\s*(?:\d|₪)|בוצע\s*תשלום|תשלום\s*(?:בסך|בוצע|אושר)|רכישה\s*בסך|charged|you\s*paid|payment\s*of|purchase\s*of|(?:ויזה|מאסטרקארד|אמריקן\s*אקספרס|visa|mastercard|amex)\s*[*•-]?\s*\d{4}|\*\d{4}|כרטיס\s*(?:\S+\s*){0,2}(?:המסתיים|מסתיים))/i;
+  const STRONG_CHARGE = /(אושרה\s*עסקה|עסקה\s*אושרה|בוצעה\s*עסקה|בוצעה\s*רכישה|חויב|חויבת|חיוב\s*(?:בסך|על\s*סך|בכרטיס|ב-)|שילמת|העברת\s*(?:\d|₪)|בוצע\s*תשלום|תשלום\s*(?:בסך|בוצע|אושר)|רכישה\s*בסך|charged|you\s*paid|payment\s*of|purchase\s*of|(?:ויזה|מאסטרקארד|אמריקן\s*אקספרס|visa|mastercard|amex)\s*[*•-]?\s*\d{4}|[*•]+\s*\d{4}|עסקה\s*בסך|כרטיס\s*(?:\S+\s*){0,2}(?:המסתיים|מסתיים))/i;
 
   const PAYMENT_APP_RE = /(wallet|ארנק|google\s*pay|samsung\s*pay|isracard|ישראכרט|paybox|פייבוקס|בנק|bank|leumi|hapoalim|discount|mizrahi|pepper|one\s*zero|(?:^|\s)(?:max|מקס|cal|כאל|bit|ביט)(?:\s|$))/i;
 
@@ -628,6 +630,12 @@
     const t = String(title || "").trim();
     if (!t) return true;
     return isCardLike(t) || GENERIC_WORD_RE.test(t) || /אושרה\s*עסקה|בוצעה\s*עסקה/.test(t);
+  }
+
+  // סימוני כיווניות שגוגל/מקס מוסיפים לטקסט (RLM/LRM/RLE/PDF וכו') – מסירים כדי שהזיהוי יעבוד
+  const BIDI_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  function stripBidi(s) {
+    return String(s == null ? "" : s).replace(BIDI_RE, "");
   }
 
   function cleanMerchantName(raw) {
@@ -662,8 +670,8 @@
   }
 
   function extractMerchantDetails(title, text, appName) {
-    const cleanTitle = String(title || "").replace(/\u200f|\u200e/g, "").trim();
-    const cleanText = String(text || "").replace(/\u200f|\u200e/g, "").trim();
+    const cleanTitle = stripBidi(title).trim();
+    const cleanText = stripBidi(text).trim();
     const combined = `${cleanTitle} ${cleanText}`.trim();
 
     // ---- פירוט: כרטיס / פלטפורמה ----
@@ -686,6 +694,14 @@
     const app = String(appName || "").trim();
     if (app && !/^(התראה|בדיקה)$/.test(app)) addPart(app);
     const details = parts.join(" • ");
+
+    // Bit: "ההעברה שביצעת לליאורה בסך 200.00 ש"ח..."
+    const bitTo = combined.match(/ההעברה\s*שביצעת\s*ל-?\s*([^\n]+?)\s*בסך/);
+    if (bitTo && bitTo[1]) {
+      const rec = cleanMerchantName(bitTo[1]);
+      if (/^(בנימין|נוי|ננה)(\s|$)/.test(rec)) return { purpose: `העברה ל-${rec}`, details, internal: true };
+      if (merchantCandidateOk(rec)) return { purpose: `העברה ל-${rec}`, details };
+    }
 
     // ---- שם החנות ----
     const explicitPatterns = [
@@ -801,9 +817,9 @@
   function parsePaymentNotification(payload) {
     if (!payload || typeof payload !== "object") return null;
 
-    const title = String(payload.title || "").trim();
-    const text = String(payload.text || payload.body || payload.message || "").trim();
-    const appName = String(payload.app || payload.sourceApp || payload.package || "התראה").trim();
+    const title = stripBidi(payload.title).trim();
+    const text = stripBidi(payload.text || payload.body || payload.message).trim();
+    const appName = stripBidi(payload.app || payload.sourceApp || payload.package || "התראה").trim();
     const fullText = `${title}\n${text}`.trim();
 
     if (!fullText) return null;
@@ -823,7 +839,7 @@
 
     const strongCharge = STRONG_CHARGE.test(fullText);
     const isAd = AD_PATTERNS.some((re) => re.test(fullText));
-    if (isAd && !strongCharge) {
+    if (isAd && !strongCharge && !/wallet|ארנק|google\s*pay/i.test(appName)) {
       return { ignored: true, reason: "נראית כפרסומת" };
     }
 
@@ -842,6 +858,7 @@
     const parts = getIsraelDateParts(new Date(validTs));
 
     const md = extractMerchantDetails(title, text, appName);
+    if (md.internal) return { ignored: true, reason: "העברה בין בני הזוג" };
     const owner =
       payload.owner === "nana" || payload.owner === "shared" || payload.owner === "binyamin"
         ? payload.owner
@@ -886,10 +903,29 @@
     return null;
   }
 
+  const IGNORED_LOG_KEY = "bnapp_fin_ignored_log";
+  function logIgnored(payload, reason) {
+    try {
+      const arr = JSON.parse(localStorage.getItem(IGNORED_LOG_KEY) || "[]");
+      arr.unshift({
+        t: Date.now(),
+        app: stripBidi(payload && (payload.app || payload.sourceApp)).slice(0, 30),
+        title: stripBidi(payload && payload.title).slice(0, 40),
+        text: stripBidi(payload && payload.text).replace(/\s+/g, " ").slice(0, 140),
+        reason: reason || ""
+      });
+      localStorage.setItem(IGNORED_LOG_KEY, JSON.stringify(arr.slice(0, 15)));
+    } catch {}
+  }
+  function getIgnoredLog() {
+    try { return JSON.parse(localStorage.getItem(IGNORED_LOG_KEY) || "[]"); } catch { return []; }
+  }
+
   async function ingestNotification(payload, { silent = false } = {}) {
     try {
       const parsed = parsePaymentNotification(payload);
       if (!parsed || parsed.ignored) {
+        if (!silent) logIgnored(payload, parsed?.reason || "לא זוהתה עסקה");
         return { saved: false, ignored: true, reason: parsed?.reason || "לא זוהתה עסקה" };
       }
 
@@ -1101,7 +1137,13 @@
 
   function budgetLineHtml(refKey) {
     const p = monthPace(refKey);
-    return `${paceChipHtml(p)} <span>הוצאות משתנות: <strong dir="ltr">${fmt0(p.varSpent)}</strong> מתוך ${fmt0(BUDGET.variable)} (שכ"ד ${fmt0(BUDGET.rent)} בנפרד)</span> <span>• ימי 0₪: <strong>${p.zeroDays}</strong></span>`;
+    const pct = Math.max(0, Math.min(100, Math.round((p.varSpent / BUDGET.variable) * 100)));
+    const color = p.level === "red" ? "#ef4444" : p.level === "amber" ? "#f59e0b" : "#22c55e";
+    const mark = Math.max(0, Math.min(100, Math.round((p.allowedByNow / BUDGET.variable) * 100)));
+    return `
+      <div class="fin2-bud-top">${paceChipHtml(p)}<span class="fin2-bud-txt"><strong dir="ltr">${fmt0(p.varSpent)}</strong> / ${fmt0(BUDGET.variable)}</span></div>
+      <div class="fin2-bud-bar"><i style="width:${pct}%;background:${color};"></i><b style="inset-inline-start:${mark}%"></b></div>
+      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימי 0₪: ${p.zeroDays} • שכ"ד ${fmt0(BUDGET.rent)} בנפרד</div>`;
   }
 
   // ---- נתונים לסיכום שבועי ----
@@ -1159,7 +1201,7 @@
   // =========================================================
   function pendingItems() {
     return Object.values(state.expenses)
-      .filter((it) => it && it.pending)
+      .filter((it) => it && it.pending && !it.autoIgnored)
       .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   }
   function unknownItems() {
@@ -1168,42 +1210,56 @@
       .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   }
 
-  function reviewBoxHtml(limit = 3) {
+  let rvOpenState = false;
+
+  function updateMerchantDatalist() {
+    const dl = el("finMerchantList");
+    if (!dl) return;
+    const seen = new Set();
+    const names = [];
+    Object.values(state.expenses).forEach((it) => {
+      const n = stripBidi(it && it.purpose).trim();
+      if (!n || n === UNKNOWN_MERCHANT || (it && it.fixed) || n.length > 40) return;
+      const k = n.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      names.push(n);
+    });
+    dl.innerHTML = names.slice(0, 80).map((n) => `<option value="${escapeHtml(n)}"></option>`).join("");
+  }
+
+  function reviewBoxHtml(limit = 3, opts = {}) {
     const pend = pendingItems();
     const unk = unknownItems();
     const total = pend.length + unk.length;
     if (!total) return "";
+    const open = opts.open !== undefined ? opts.open : rvOpenState;
     const rows = [];
     pend.slice(0, limit).forEach((it) => {
-      const snippet = String(it.rawText || "").replace(/\s+/g, " ").slice(0, 80);
+      const snippet = stripBidi(it.rawText).replace(/\s+/g, " ").slice(0, 70);
       rows.push(`
-        <div class="fin-review-row" data-fin-rid="${escapeHtml(it.id)}">
-          <div class="fin-review-main"><strong dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</strong> <span>${escapeHtml(snippet)}</span></div>
-          <div class="fin-review-q">לא בטוח שזה חיוב אמיתי. האם זו הוצאה?</div>
-          <div class="fin-review-actions">
-            <input class="fin-review-input" type="text" placeholder="שם החנות (אם כן)" />
-            <button type="button" class="fin-rv-btn yes" data-fin-pending-yes="${escapeHtml(it.id)}">✅ כן, הוצאה</button>
-            <button type="button" class="fin-rv-btn no" data-fin-pending-no="${escapeHtml(it.id)}">🚫 פרסומת</button>
-          </div>
+        <div class="fin-rv2-row" data-fin-rid="${escapeHtml(it.id)}">
+          <span class="fin-rv2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</span>
+          <span class="fin-rv2-txt" title="${escapeHtml(snippet)}">${escapeHtml(snippet)}</span>
+          <span class="fin-rv2-q">הוצאה?</span>
+          <input class="fin-review-input fin-rv2-input" type="text" list="finMerchantList" placeholder="חנות" />
+          <button type="button" class="fin-rv2-btn yes" data-fin-pending-yes="${escapeHtml(it.id)}" title="כן, הוצאה">✓</button>
+          <button type="button" class="fin-rv2-btn no" data-fin-pending-no="${escapeHtml(it.id)}" title="פרסומת / לא הוצאה">✕</button>
         </div>`);
     });
     unk.slice(0, Math.max(0, limit - pend.length)).forEach((it) => {
+      const det = stripBidi(it.details || it.sourceApp || "");
       rows.push(`
-        <div class="fin-review-row" data-fin-rid="${escapeHtml(it.id)}">
-          <div class="fin-review-main"><strong dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</strong> <span>${escapeHtml(it.details || it.sourceApp || "")}</span></div>
-          <div class="fin-review-q">לא הצלחתי לזהות את החנות. איפה זה היה?</div>
-          <div class="fin-review-actions">
-            <input class="fin-review-input" type="text" placeholder="שם החנות" />
-            <button type="button" class="fin-rv-btn yes" data-fin-name-save="${escapeHtml(it.id)}">💾 שמור</button>
-          </div>
+        <div class="fin-rv2-row" data-fin-rid="${escapeHtml(it.id)}">
+          <span class="fin-rv2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</span>
+          <span class="fin-rv2-txt" title="${escapeHtml(det)}">${escapeHtml(det)}</span>
+          <span class="fin-rv2-q">איפה?</span>
+          <input class="fin-review-input fin-rv2-input" type="text" list="finMerchantList" placeholder="שם החנות" />
+          <button type="button" class="fin-rv2-btn yes" data-fin-name-save="${escapeHtml(it.id)}" title="שמור">✓</button>
         </div>`);
     });
     const more = total > limit ? `<div class="fin-review-more">ועוד ${total - limit} ממתינות…</div>` : "";
-    return `
-      <div class="fin-review-box">
-        <div class="fin-review-title">❓ צריך את עזרתך (${total})</div>
-        ${rows.join("")}${more}
-      </div>`;
+    return `<details class="fin-rv2"${open ? " open" : ""}><summary>❓ ${total} ${total === 1 ? "קנייה דורשת" : "קניות דורשות"} תשובה</summary>${rows.join("")}${more}</details>`;
   }
 
   async function handleReviewClick(e) {
@@ -1287,31 +1343,46 @@
   }
 
   // =========================================================
-  // תיקון רטרואקטיבי: חיובים ישנים שנרשמו עם שם כרטיס בכותרת
+  // תיקון רטרואקטיבי של חיובים ישנים: שם חנות / פרסומות שנקלטו בטעות
   // =========================================================
   function retroFixExpenses() {
     try {
       const updates = {};
       let changed = false;
       for (const [id, it] of Object.entries(state.expenses)) {
-        if (!it || it.fixed || it.retroV === 2 || !it.rawText) continue;
-        const p = String(it.purpose || "");
-        const bad = !p || /^קנייה( \(|$)/.test(p) || p === "קנייה אוטומטית" || isCardLike(p) || isGenericTitle(p);
-        if (!bad) continue;
-        const nl = String(it.rawText).indexOf("\n");
-        const title = nl >= 0 ? it.rawText.slice(0, nl) : "";
-        const text = nl >= 0 ? it.rawText.slice(nl + 1) : it.rawText;
-        const md = extractMerchantDetails(title, text, it.sourceApp);
-        const oldDetail = isCardLike(p) || isGenericTitle(p) ? p : "";
-        const details = [md.details, oldDetail && !md.details.includes(oldDetail) ? oldDetail : ""].filter(Boolean).join(" • ");
-        const rec = {
-          ...it,
-          purpose: md.purpose,
-          details: details || it.details || "",
-          needsReview: md.purpose === UNKNOWN_MERCHANT,
-          retroV: 2,
-          updatedAt: Date.now()
-        };
+        if (!it || it.fixed || (it.retroV || 0) >= 3 || !it.rawText) continue;
+        if (/^(ידני|קבוע|בדיקה)$/.test(String(it.sourceApp || ""))) continue;
+        const raw = stripBidi(it.rawText);
+        const nl = raw.indexOf("\n");
+        const title = nl >= 0 ? raw.slice(0, nl) : "";
+        const text = nl >= 0 ? raw.slice(nl + 1) : raw;
+
+        let rec = null;
+        const parsed = parsePaymentNotification({ title, text, app: it.sourceApp, owner: it.owner, receivedAt: it.createdAt });
+        if (parsed && parsed.ignored && !/נלמד/.test(parsed.reason || "")) {
+          // נקלט בעבר אבל היום ברור שזו לא הוצאה (פרסומת/סיכום/העברה פנימית) – מוסתר ונשאל במקום למחוק
+          rec = { ...it, pending: true, autoIgnored: true, needsReview: false, retroV: 3, updatedAt: Date.now() };
+        } else {
+          const p = stripBidi(it.purpose || "");
+          const bad = !p || /^קנייה( \(|$)/.test(p) || p === "קנייה אוטומטית" || isCardLike(p) || isGenericTitle(p) || p !== (it.purpose || "") || /הושלמה|^\d{1,2}\/\d{1,2}/.test(p);
+          if (bad) {
+            const md = extractMerchantDetails(title, text, it.sourceApp);
+            const oldDetail = (isCardLike(p) || isGenericTitle(p)) ? p : "";
+            const details = [md.details, oldDetail && !md.details.includes(oldDetail) ? oldDetail : ""].filter(Boolean).join(" • ");
+            rec = {
+              ...it,
+              purpose: md.purpose,
+              details: details || stripBidi(it.details || ""),
+              needsReview: md.purpose === UNKNOWN_MERCHANT,
+              retroV: 3,
+              updatedAt: Date.now()
+            };
+          } else if (stripBidi(it.details || "") !== (it.details || "")) {
+            rec = { ...it, details: stripBidi(it.details), retroV: 3, updatedAt: Date.now() };
+          } else {
+            rec = { ...it, retroV: 3 };
+          }
+        }
         state.expenses[id] = rec;
         updates[`expenses/${id}`] = rec;
         changed = true;
@@ -1333,7 +1404,7 @@
     let budget = "";
     try { budget = budgetBlockHtml(dateKey); } catch (e) { console.warn(e); }
     let review = "";
-    try { review = reviewBoxHtml(3); } catch (e) { console.warn(e); }
+    try { review = reviewBoxHtml(5, { open: true }); } catch (e) { console.warn(e); }
     return `<div data-fin-day="${escapeHtml(dateKey)}">${core}${budget}${review}</div>`;
   }
 
@@ -1439,23 +1510,27 @@
   // -------------------------
   // Filtering & Aggregation
   // -------------------------
+  function ownerMatches(item) {
+    const f = state.ownerFilter;
+    if (!f || f === "all") return true;
+    if (f === "mine") {
+      const u = getActiveUser();
+      return u === "shared" ? true : item.owner === u;
+    }
+    return (item.owner || "binyamin") === f;
+  }
+
   function getFilteredExpensesForMonth(year, monthIdx) {
     const prefix = `${year}-${String(monthIdx + 1).padStart(2, "0")}-`;
-    const activeUser = getActiveUser();
     const q = state.searchQuery.trim().toLowerCase();
 
     return Object.values(state.expenses)
       .filter((item) => {
         if (!item || !item.date || item.pending || !item.date.startsWith(prefix)) return false;
-
-        if (state.ownerFilter === "mine" && activeUser !== "shared") {
-          if (item.owner !== activeUser) return false;
-        } else if (state.ownerFilter === "shared") {
-          if (item.owner !== "shared") return false;
-        }
-
+        if (!ownerMatches(item)) return false;
+        if (state.catFilter && categoryOf(item).key !== state.catFilter) return false;
         if (q) {
-          const hay = `${item.purpose || ""} ${item.sourceApp || ""} ${item.rawText || ""} ${item.amount || ""}`.toLowerCase();
+          const hay = `${item.purpose || ""} ${item.details || ""} ${item.sourceApp || ""} ${item.rawText || ""} ${item.amount || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1470,129 +1545,144 @@
   }
 
   function getExpensesForDate(dateKey) {
-    const activeUser = getActiveUser();
     return Object.values(state.expenses)
-      .filter((item) => {
-        if (!item || item.pending || item.date !== dateKey) return false;
-        if (state.ownerFilter === "mine" && activeUser !== "shared") {
-          return item.owner === activeUser;
-        }
-        if (state.ownerFilter === "shared") {
-          return item.owner === "shared";
-        }
-        return true;
-      })
+      .filter((item) => item && !item.pending && item.date === dateKey && ownerMatches(item))
       .sort((a, b) => String(b.time || "").localeCompare(String(a.time || "")));
   }
 
   // -------------------------
-  // Rendering (Zero-Scroll Layout)
+  // Rendering – דף כספים (מסך אחד, גלילה רק ברשימה)
   // -------------------------
+  function dayHeaderText(dateStr) {
+    return `${formatDisplayDate(dateStr)} • ${fmtDM(dateStr)}`;
+  }
+
   function renderFinanceScreen() {
-    const monthLbl = el("financeMonthLabel");
-    const totalEl = el("financeMonthTotal");
-    const countEl = el("financeMonthCount");
     const listEl = el("financeList");
     if (!listEl) return;
+    const y = state.viewYear;
+    const m = state.viewMonth;
 
-    if (monthLbl) {
-      monthLbl.textContent = formatHebrewMonthLabel(state.viewYear, state.viewMonth);
+    const monthLbl = el("financeMonthLabel");
+    if (monthLbl) monthLbl.textContent = formatHebrewMonthLabel(y, m);
+
+    const prefix = `${y}-${String(m + 1).padStart(2, "0")}-`;
+
+    // סכומי החודש לפי משתמש ולפי נושא (לא מושפעים מהסינון – משמשים ככפתורי הסינון עצמם)
+    const monthAll = Object.values(state.expenses).filter((it) => it && it.date && !it.pending && it.date.startsWith(prefix));
+    const ownerTotals = { binyamin: 0, nana: 0, shared: 0 };
+    const catTotals = {};
+    let allTotal = 0;
+    monthAll.forEach((it) => {
+      if ((it.currency || "ILS") !== "ILS") return;
+      const amt = Number(it.amount) || 0;
+      const ow = ownerTotals[it.owner] !== undefined ? it.owner : "binyamin";
+      ownerTotals[ow] += amt;
+      allTotal += amt;
+      const c = categoryOf(it);
+      catTotals[c.key] = (catTotals[c.key] || 0) + amt;
+    });
+
+    const curOwner = state.ownerFilter === "mine" ? getActiveUser() : (state.ownerFilter || "all");
+    const pillsEl = el("financeOwnerFilter");
+    if (pillsEl) {
+      const defs = [
+        ["all", "הכל", allTotal],
+        ["binyamin", "בנימין", ownerTotals.binyamin],
+        ["nana", "ננה", ownerTotals.nana],
+        ["shared", "משותף", ownerTotals.shared]
+      ];
+      pillsEl.innerHTML = defs
+        .map(([k, label, val]) => `<button type="button" data-fin-owner="${k}" class="fin2-pill${k === curOwner ? " active" : ""}"><span>${label}</span><strong dir="ltr">${escapeHtml(fmt0(val))}</strong></button>`)
+        .join("");
     }
 
-    const items = getFilteredExpensesForMonth(state.viewYear, state.viewMonth);
+    const chipsEl = el("financeCatChips");
+    if (chipsEl) {
+      const present = CATS.filter((c) => catTotals[c.key] > 0);
+      if (state.catFilter && !present.some((c) => c.key === state.catFilter)) state.catFilter = "";
+      chipsEl.innerHTML = present.length
+        ? `<button type="button" data-fin-cat="" class="fin2-chip${!state.catFilter ? " active" : ""}">הכל</button>` +
+          present.map((c) => `<button type="button" data-fin-cat="${c.key}" class="fin2-chip${state.catFilter === c.key ? " active" : ""}">${c.icon} ${escapeHtml(c.label)}</button>`).join("")
+        : "";
+      chipsEl.classList.toggle("hidden", !present.length);
+    }
 
-    // Sum by currency (primary ILS)
+    const items = getFilteredExpensesForMonth(y, m);
+
     let ilsTotal = 0;
     const otherTotals = {};
-    for (const it of items) {
+    const dayTotals = {};
+    items.forEach((it) => {
       const amt = Number(it.amount || 0);
       const cur = it.currency || "ILS";
-      if (cur === "ILS") ilsTotal += amt;
-      else otherTotals[cur] = (otherTotals[cur] || 0) + amt;
-    }
+      if (cur === "ILS") {
+        ilsTotal += amt;
+        dayTotals[it.date] = (dayTotals[it.date] || 0) + amt;
+      } else {
+        otherTotals[cur] = (otherTotals[cur] || 0) + amt;
+      }
+    });
 
+    const totalEl = el("financeMonthTotal");
     if (totalEl) {
       let totalStr = formatAmount(ilsTotal, "ILS");
       const extras = Object.entries(otherTotals).map(([c, v]) => formatAmount(v, c));
-      if (extras.length) {
-        totalStr = ilsTotal > 0 ? `${totalStr} + ${extras.join(" + ")}` : extras.join(" + ");
-      }
+      if (extras.length) totalStr = ilsTotal > 0 ? `${totalStr} + ${extras.join(" + ")}` : extras.join(" + ");
       totalEl.textContent = totalStr;
     }
-
+    const countEl = el("financeMonthCount");
     if (countEl) {
-      countEl.textContent =
-        items.length === 0
-          ? "אין קניות החודש"
-          : items.length === 1
-          ? "קנייה אחת החודש"
-          : `${items.length} קניות החודש`;
+      const who = curOwner === "all" ? "" : ` • ${ownerLabel(curOwner)}`;
+      const cat = state.catFilter && CAT_BY_KEY[state.catFilter] ? ` • ${CAT_BY_KEY[state.catFilter].label}` : "";
+      countEl.textContent = (items.length === 0 ? "אין קניות" : items.length === 1 ? "קנייה אחת" : `${items.length} קניות`) + who + cat;
     }
 
     const budgetEl = el("financeBudgetLine");
     if (budgetEl) {
       const nowP = getIsraelDateParts();
-      const isCurrent = state.viewYear === nowP.year && state.viewMonth === nowP.month;
-      const ref = isCurrent ? nowP.date : monthEndOf(`${state.viewYear}-${String(state.viewMonth + 1).padStart(2, "0")}-01`);
+      const isCurrent = y === nowP.year && m === nowP.month;
+      const ref = isCurrent ? nowP.date : monthEndOf(`${y}-${String(m + 1).padStart(2, "0")}-01`);
       try { budgetEl.innerHTML = budgetLineHtml(ref); } catch (e) { budgetEl.innerHTML = ""; }
     }
+
     const pendEl = el("financePendingBox");
     if (pendEl) {
-      try { pendEl.innerHTML = reviewBoxHtml(3); } catch (e) { pendEl.innerHTML = ""; }
+      try { pendEl.innerHTML = reviewBoxHtml(5); } catch (e) { pendEl.innerHTML = ""; }
     }
-
-    // Sync owner filter buttons
-    const ownerWrap = el("financeOwnerFilter");
-    if (ownerWrap) {
-      ownerWrap.querySelectorAll("[data-fin-owner]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.finOwner === state.ownerFilter);
-      });
-    }
+    try { updateMerchantDatalist(); } catch {}
 
     if (!items.length) {
       listEl.innerHTML = `
         <div class="finance-empty">
           <div class="finance-empty-ico">💳</div>
-          <div class="finance-empty-title">עדיין אין קניות בחודש זה</div>
-          <div class="finance-empty-sub">חבר את קליטת ההתראות האוטומטית בלחיצה על <strong>⚡ חיבור אוטומטי</strong> למעלה, וכל גיהוץ או תשלום ייכנס לכאן לבד עם תאריך, סכום מדויק ומטרה.</div>
-        </div>
-      `;
+          <div class="finance-empty-title">אין קניות להצגה</div>
+          <div class="finance-empty-sub">רכישות נקלטות לבד מההתראות. אפשר גם להוסיף ידנית עם ＋.</div>
+        </div>`;
       return;
     }
 
-    listEl.innerHTML = items
-      .map((item) => {
-        const dateText = formatDisplayDate(item.date);
-        const timeText = item.time ? ` • ${item.time}` : "";
-        const srcBadge = item.sourceApp && item.sourceApp !== "ידני"
-          ? `<span class="fin-badge fin-badge-auto">${item.details ? "💳 " + escapeHtml(item.details) : "⚡ " + escapeHtml(item.sourceApp)}</span>`
-          : `<span class="fin-badge">${item.details ? "💳 " + escapeHtml(item.details) : "✏️ ידני"}</span>`;
-        const ownerBadge = `<span class="fin-badge fin-badge-owner">${escapeHtml(ownerLabel(item.owner))}</span>`;
-
-        return `
-          <div class="fin-item" data-fin-id="${escapeHtml(item.id)}">
-            <div class="fin-item-main">
-              <div class="fin-item-purpose">${escapeHtml(item.purpose)}</div>
-              <div class="fin-item-meta">
-                <span>📅 ${escapeHtml(dateText)}${escapeHtml(timeText)}</span>
-                ${srcBadge}
-                ${ownerBadge}
-              </div>
-            </div>
-            <div class="fin-item-amount">${escapeHtml(formatAmount(item.amount, item.currency))}</div>
+    let html = "";
+    let curDate = "";
+    items.forEach((it) => {
+      if (it.date !== curDate) {
+        curDate = it.date;
+        html += `<div class="fin2-day"><span>${escapeHtml(dayHeaderText(curDate))}</span><strong dir="ltr">${escapeHtml(fmt0(dayTotals[curDate] || 0))}</strong></div>`;
+      }
+      const c = categoryOf(it);
+      const name = stripBidi(it.purpose).trim() || UNKNOWN_MERCHANT;
+      const det = stripBidi(it.details).trim();
+      html += `
+        <div class="fin2-item" data-fin-id="${escapeHtml(it.id)}">
+          <span class="fin2-cat" style="background:${c.color}26;border-color:${c.color}80;">${c.icon}</span>
+          <div class="fin2-main">
+            <div class="fin2-name${name === UNKNOWN_MERCHANT ? " unknown" : ""}">${escapeHtml(name)}</div>
+            <div class="fin2-sub">${it.time ? `🕒 ${escapeHtml(it.time)}` : ""}${det ? ` · 💳 ${escapeHtml(det)}` : ""} · ${escapeHtml(ownerLabel(it.owner))}</div>
           </div>
-        `;
-      })
-      .join("");
-
-    listEl.querySelectorAll(".fin-item").forEach((row) => {
-      row.addEventListener("click", () => {
-        const id = row.dataset.finId;
-        if (id && state.expenses[id]) {
-          openEditModal(state.expenses[id]);
-        }
-      });
+          <div class="fin2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</div>
+        </div>`;
     });
+    listEl.innerHTML = html;
   }
 
   function renderDaySummary(dateKey) {
@@ -1730,6 +1820,14 @@
         null,
         2
       );
+    }
+
+    const ignoredBox = el("finIgnoredLog");
+    if (ignoredBox) {
+      const log = getIgnoredLog();
+      ignoredBox.innerHTML = log.length
+        ? log.map((r) => `<div class="fin-ign-row"><div class="fin-ign-top"><strong>${escapeHtml(r.app || "?")}</strong> · ${escapeHtml(new Date(r.t).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }))} · <em>${escapeHtml(r.reason)}</em></div><div class="fin-ign-txt">${escapeHtml(r.title)} — ${escapeHtml(r.text)}</div></div>`).join("")
+        : `<div class="fin-ign-txt">עדיין לא נדחו הודעות 👍</div>`;
     }
 
     const testResult = el("finTestResult");
@@ -2016,13 +2114,42 @@
       renderFinanceScreen();
     });
 
-    el("financeOwnerFilter")?.querySelectorAll("[data-fin-owner]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.ownerFilter = btn.dataset.finOwner || "all";
-        try { localStorage.setItem(LS_OWNER_FILTER_KEY, state.ownerFilter); } catch {}
-        renderAll();
-      });
+    el("financeOwnerFilter")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-fin-owner]");
+      if (!btn) return;
+      state.ownerFilter = btn.dataset.finOwner || "all";
+      try { localStorage.setItem(LS_OWNER_FILTER_KEY, state.ownerFilter); } catch {}
+      renderAll();
     });
+
+    el("financeCatChips")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-fin-cat]");
+      if (!btn) return;
+      state.catFilter = btn.dataset.finCat || "";
+      renderFinanceScreen();
+    });
+
+    el("financeList")?.addEventListener("click", (e) => {
+      const row = e.target.closest(".fin2-item");
+      if (!row) return;
+      const id = row.dataset.finId;
+      if (id && state.expenses[id]) openEditModal(state.expenses[id]);
+    });
+
+    el("btnFinSearchToggle")?.addEventListener("click", () => {
+      const wrap = el("financeSearchWrap");
+      if (!wrap) return;
+      const willShow = wrap.classList.contains("hidden");
+      wrap.classList.toggle("hidden", !willShow);
+      if (willShow) el("financeSearchInput")?.focus();
+      else { state.searchQuery = ""; const inp = el("financeSearchInput"); if (inp) inp.value = ""; renderFinanceScreen(); }
+    });
+
+    // זוכר אם תיבת השאלות פתוחה (לא בסיכום היומי)
+    document.addEventListener("toggle", (e) => {
+      const t = e.target;
+      if (t && t.classList && t.classList.contains("fin-rv2") && !t.closest("[data-fin-day]")) rvOpenState = t.open;
+    }, true);
 
     el("financeSearchInput")?.addEventListener("input", (e) => {
       state.searchQuery = e.target.value || "";
@@ -2182,6 +2309,8 @@
     onUserChange: () => renderAll(),
     renderDaySummary,
     summarize,
+    getIgnoredLog,
+    stripBidi,
     weekInfo,
     monthPace,
     nextWeekPlan,
