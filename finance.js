@@ -1143,7 +1143,7 @@
     return `
       <div class="fin2-bud-top">${paceChipHtml(p)}<span class="fin2-bud-txt"><strong dir="ltr">${fmt0(p.varSpent)}</strong> / ${fmt0(BUDGET.variable)}</span></div>
       <div class="fin2-bud-bar"><i style="width:${pct}%;background:${color};"></i><b style="inset-inline-start:${mark}%"></b></div>
-      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימי 0₪: ${p.zeroDays} • שכ"ד ${fmt0(BUDGET.rent)} בנפרד</div>`;
+      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימי 0₪: ${p.zeroDays}</div>`;
   }
 
   // ---- נתונים לסיכום שבועי ----
@@ -1677,7 +1677,7 @@
           <span class="fin2-cat" style="background:${c.color}26;border-color:${c.color}80;">${c.icon}</span>
           <div class="fin2-main">
             <div class="fin2-name${name === UNKNOWN_MERCHANT ? " unknown" : ""}">${escapeHtml(name)}</div>
-            <div class="fin2-sub">${it.time ? `🕒 ${escapeHtml(it.time)}` : ""}${det ? ` · 💳 ${escapeHtml(det)}` : ""} · ${escapeHtml(ownerLabel(it.owner))}</div>
+            <div class="fin2-sub">${escapeHtml(ownerLabel(it.owner))}${it.time ? ` · 🕒 ${escapeHtml(it.time)}` : ""}${det ? ` · 💳 ${escapeHtml(det)}` : ""}</div>
           </div>
           <div class="fin2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</div>
         </div>`;
