@@ -105,13 +105,16 @@ public class PaymentNotificationService extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         appendDiag(this, "🟢 השירות התחבר למערכת ההתראות");
+        instance = this;
         flushQueue(this);
+        try { scanActiveNow(); } catch (Exception ignored) {}
     }
 
     @Override
     public void onListenerDisconnected() {
         super.onListenerDisconnected();
         appendDiag(this, "🔴 השירות התנתק – מנסה להתחבר מחדש");
+        instance = null;
         try {
             if (android.os.Build.VERSION.SDK_INT >= 24) {
                 NotificationListenerService.requestRebind(new android.content.ComponentName(this, PaymentNotificationService.class));
@@ -119,8 +122,48 @@ public class PaymentNotificationService extends NotificationListenerService {
         } catch (Exception ignored) {}
     }
 
+    private static PaymentNotificationService instance;
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
+        handleNotification(sbn);
+    }
+
+    // סורק התראות שכבר פתוחות במכשיר (למשל כאלה שהתקבלו בזמן שההאזנה לא פעלה)
+    public static int scanActiveNow() {
+        PaymentNotificationService svc = instance;
+        if (svc == null) return -1;
+        int n = 0;
+        try {
+            StatusBarNotification[] arr = svc.getActiveNotifications();
+            if (arr != null) {
+                for (StatusBarNotification s : arr) {
+                    svc.handleNotification(s);
+                    n++;
+                }
+            }
+        } catch (Exception e) {
+            return -2;
+        }
+        return n;
+    }
+
+    private boolean isHandled(SharedPreferences prefs, String key) {
+        String all = prefs.getString("handled_keys", "");
+        return ("\n" + all + "\n").contains("\n" + key + "\n");
+    }
+
+    private void markHandled(SharedPreferences prefs, String key) {
+        String all = prefs.getString("handled_keys", "");
+        String[] parts = all.isEmpty() ? new String[0] : all.split("\n");
+        StringBuilder sb = new StringBuilder();
+        int start = Math.max(0, parts.length - 59);
+        for (int i = start; i < parts.length; i++) sb.append(parts[i]).append("\n");
+        sb.append(key);
+        prefs.edit().putString("handled_keys", sb.toString()).apply();
+    }
+
+    private void handleNotification(StatusBarNotification sbn) {
         if (sbn == null) return;
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -237,7 +280,11 @@ public class PaymentNotificationService extends NotificationListenerService {
         }
         String owner = prefs.getString(KEY_OWNER, "binyamin");
 
-        sendToFirebase(this, title, primaryText, appName, owner, now, null);
+        String hk = pkg + "|" + sbn.getPostTime() + "|" + fp.hashCode();
+        if (isHandled(prefs, hk)) return;
+        markHandled(prefs, hk);
+        long ts = sbn.getPostTime() > 0 ? sbn.getPostTime() : now;
+        sendToFirebase(this, title, primaryText, appName, owner, ts, null);
     }
 
     private String getExtraString(Bundle extras, String key) {

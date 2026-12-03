@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
 
         // Header
         TextView title = new TextView(this);
-        title.setText("💰 BNAPP כספים אוטומטי (v1.3)");
+        title.setText("💰 BNAPP כספים אוטומטי (v1.4)");
         title.setTextSize(21f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
@@ -98,6 +98,20 @@ public class MainActivity extends Activity {
             }
         });
         statusCard.addView(btnBattery);
+
+        Button btnScan = makeButton("🔄 סרוק התראות פתוחות עכשיו", "#7c3aed", "#FFFFFF");
+        btnScan.setOnClickListener(v -> {
+            int n = PaymentNotificationService.scanActiveNow();
+            if (n == -1) {
+                Toast.makeText(this, "השירות לא מחובר. אשר גישה להתראות (כפתור למעלה) ופתח שוב", Toast.LENGTH_LONG).show();
+            } else if (n < 0) {
+                Toast.makeText(this, "שגיאה בקריאת ההתראות הפתוחות", Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, "נסרקו " + n + " התראות פתוחות. בדוק בטאב כספים", Toast.LENGTH_LONG).show();
+            }
+            refreshUI();
+        });
+        statusCard.addView(btnScan);
 
         btnToggle = makeButton("⏸️ השהה קליטה זמנית", "#334155", "#FFFFFF");
         btnToggle.setOnClickListener(v -> {
