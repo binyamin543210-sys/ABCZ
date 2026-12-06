@@ -153,5 +153,31 @@
     return { text: getKey() ? "אין חיבור לאינטרנט כרגע, ואני יודע לענות רק על פקודות פשוטות." : "כדי שאבין הכל, הדבק מפתח AI בחינם בהגדרות של ג'יחרי. בינתיים אני מבין פקודות פשוטות.", actions: [] };
   }
 
-  window.GihariAgent = { handle, getKey, setKey, getModel, resetChat: () => { history = []; }, hasKey: () => !!getKey() };
+  // תמלול אודיו דרך Gemini (גיבוי כש-SpeechRecognition לא עובד, למשל ב-WebView)
+  async function transcribe(blob) {
+    const key = getKey();
+    if (!key) throw new Error("no key");
+    const b64 = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+    const res = await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [
+          { text: "תמלל את ההקלטה בעברית במדויק. החזר רק את הטקסט המתומלל, בלי הסברים. אם אין דיבור החזר מחרוזת ריקה." },
+          { inlineData: { mimeType: (blob.type || "audio/webm").split(";")[0], data: b64 } }
+        ] }],
+        generationConfig: { temperature: 0 }
+      })
+    });
+    if (!res.ok) { const e = new Error("transcribe HTTP " + res.status); e.status = res.status; throw e; }
+    const data = await res.json();
+    return (data?.candidates?.[0]?.content?.parts || []).filter((p) => p.text).map((p) => p.text).join(" ").trim();
+  }
+
+  window.GihariAgent = { transcribe, handle, getKey, setKey, getModel, resetChat: () => { history = []; }, hasKey: () => !!getKey() };
 })();

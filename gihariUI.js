@@ -79,9 +79,64 @@
     fab?.classList.toggle("gihari-listening", listening);
   }
 
+  // ---------- גיבוי: הקלטה + תמלול דרך Gemini ----------
+  let recorder = null;
+  let recStream = null;
+  let recTimer = null;
+
+  function stopRecording() {
+    try { if (recorder && recorder.state !== "inactive") recorder.stop(); } catch {}
+  }
+
+  async function recordListen(reason) {
+    if (recorder && recorder.state !== "inactive") { stopRecording(); return; } // לחיצה שנייה = עצור
+    if (!window.GihariAgent.hasKey()) {
+      addMsg("bot", "זיהוי הקול של המכשיר לא זמין כאן (" + esc(reason || "לא נתמך") + "). הדבק מפתח AI בהגדרות של ג'יחרי כדי שאוכל לתמלל דרך Gemini, או הקלד.");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      addMsg("bot", "המכשיר לא מאפשר הקלטה בדפדפן הזה. אפשר להקליד.");
+      return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      addMsg("bot", "אין הרשאת מיקרופון. אשר גישה למיקרופון בהגדרות האפליקציה/הדפדפן (" + esc(e?.name || "") + ").");
+      return;
+    }
+    const chunks = [];
+    try { recorder = new MediaRecorder(recStream); } catch { addMsg("bot", "לא ניתן להתחיל הקלטה."); recStream.getTracks().forEach((t) => t.stop()); return; }
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = async () => {
+      clearTimeout(recTimer);
+      recStream?.getTracks().forEach((t) => t.stop());
+      setMic(false);
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      recorder = null;
+      if (blob.size < 1500) { addMsg("bot", "לא שמעתי כלום, נסה שוב."); return; }
+      const thinking = document.createElement("div");
+      thinking.className = "gihari-msg gihari-ui-msg gihari-ui-thinking";
+      thinking.textContent = "מתמלל…";
+      $("gihariLog")?.appendChild(thinking);
+      try {
+        const text = await window.GihariAgent.transcribe(blob);
+        thinking.remove();
+        if (text) submit(text); else addMsg("bot", "לא הבנתי, נסה שוב.");
+      } catch (e) {
+        thinking.remove();
+        addMsg("bot", "התמלול נכשל (" + esc(e?.status || e?.message || "שגיאה") + "). אפשר להקליד.");
+      }
+    };
+    recorder.start();
+    setMic(true);
+    const mic = $("gihariMicBtn"); if (mic) mic.textContent = "⏹️ לחץ לסיום";
+    recTimer = setTimeout(stopRecording, 12000);
+  }
+
   function listen() {
-    if (!SR) { addMsg("bot", "הדפדפן לא תומך בזיהוי דיבור. אפשר להקליד."); return; }
     if (busy) return;
+    if (recorder && recorder.state !== "inactive") { stopRecording(); return; }
+    if (!SR) { recordListen("הדפדפן לא תומך"); return; }
     try { window.speechSynthesis?.cancel(); } catch {}
     try { rec?.abort(); } catch {}
     rec = new SR();
@@ -98,9 +153,16 @@
       const inp = $("gihariTextInput");
       if (inp) inp.value = (finalText + interim).trim();
     };
-    rec.onerror = () => setMic(false);
+    let errCode = "";
+    rec.onerror = (e) => { errCode = e?.error || "error"; setMic(false); };
     rec.onend = () => {
       setMic(false);
+      if (errCode && errCode !== "no-speech" && errCode !== "aborted") {
+        // שגיאת זיהוי (הרשאה/רשת/שירות חסר) – עוברים להקלטה + תמלול Gemini
+        recordListen(errCode);
+        return;
+      }
+      if (errCode === "no-speech") { addMsg("bot", "לא שמעתי כלום, נסה שוב."); return; }
       const t = (finalText || $("gihariTextInput")?.value || "").trim();
       if ($("gihariTextInput")) $("gihariTextInput").value = "";
       if (t) submit(t);
@@ -177,6 +239,7 @@
 
   function stopAll() {
     try { rec?.abort(); } catch {}
+    try { if (recorder) { recorder.onstop = null; stopRecording(); recStream?.getTracks().forEach((t) => t.stop()); recorder = null; } } catch {}
     try { window.speechSynthesis?.cancel(); } catch {}
     setMic(false);
   }
@@ -214,7 +277,7 @@
     fab.innerHTML = `🎤<span id="gihariFabBadge" class="gihari-fab-badge hidden">0</span>`;
     fab.onclick = () => {
       try { openGihariModal(); } catch {}
-      setTimeout(() => { if (window.GihariAgent.hasKey() || SR) listen(); }, 350);
+      setTimeout(() => listen(), 350);
     };
     document.body.appendChild(fab);
   }
