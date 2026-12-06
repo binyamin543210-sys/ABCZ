@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-9-15-review-fix';
+const CACHE_NAME = 'bnapp-v4-10-0-gihari-ai';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
@@ -57,6 +57,7 @@ self.addEventListener('fetch', (event) => {
     url.includes('laundryPlanner.js') ||
     url.includes('styles.css') ||
     url.includes('theme.css') ||
+    url.includes('gihari') ||
     url.endsWith('/ABCZ/') ||
     url.endsWith('/ABCZ');
 

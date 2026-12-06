@@ -3206,3 +3206,39 @@ body.dark .fin-pace-red { color: #fca5a5; }
 .fin-ign-row { padding: 5px 8px; border-radius: 8px; background: var(--bg-elevated-soft); border: 1px solid var(--border-subtle); }
 .fin-ign-top { font-size: 0.72rem; color: var(--text); }
 .fin-ign-txt { font-size: 0.7rem; color: var(--text-soft); word-break: break-word; }
+
+/* ===== Gihari AI (v4.10) ===== */
+.gihari-fab {
+  position: fixed;
+  left: 14px;
+  bottom: calc(var(--bottom-nav-height) + 16px + env(safe-area-inset-bottom, 0px));
+  width: 56px; height: 56px;
+  border-radius: 50%;
+  border: none;
+  font-size: 1.5rem;
+  color: #fff;
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  box-shadow: 0 8px 22px rgba(79,70,229,0.45);
+  z-index: 90;
+  cursor: pointer;
+}
+.gihari-fab.gihari-listening, #gihariMicBtn.gihari-listening { animation: gihariPulse 1.1s ease-in-out infinite; }
+@keyframes gihariPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.55); } 50% { box-shadow: 0 0 0 14px rgba(239,68,68,0); } }
+.gihari-fab-badge {
+  position: absolute; top: -4px; right: -4px;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 999px; background: #ef4444; color: #fff;
+  font-size: 0.7rem; font-weight: 700; line-height: 20px;
+}
+.gihari-fab-badge.hidden { display: none; }
+.gihari-sheet { max-height: 85dvh; display: flex; flex-direction: column; }
+.gihari-sheet #gihariLog { flex: 1; min-height: 80px; max-height: 38dvh; overflow-y: auto; }
+.gihari-input-row { display: flex; gap: 6px; margin: 8px 0; }
+.gihari-input-row input, .gihari-ai-settings input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.5); font: inherit; background: transparent; color: inherit; }
+.gihari-ai-settings input { width: 100%; box-sizing: border-box; }
+.gihari-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.gihari-chips .ghost-pill { white-space: nowrap; flex: 0 0 auto; }
+.gihari-ui-user { background: rgba(14,165,233,0.14); }
+.gihari-ui-action { opacity: 0.85; font-size: 0.75rem; }
+.gihari-ui-thinking { opacity: 0.6; }
+.gihari-ai-settings { margin-top: 6px; font-size: 0.8rem; }
