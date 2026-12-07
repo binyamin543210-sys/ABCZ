@@ -101,7 +101,7 @@
     try {
       recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-      addMsg("bot", "אין הרשאת מיקרופון. אשר גישה למיקרופון בהגדרות האפליקציה/הדפדפן (" + esc(e?.name || "") + ").");
+      addMsg("bot", "אין הרשאת מיקרופון. אם הופיעה בקשת הרשאה – אשר אותה ולחץ שוב על 🎤. אחרת אשר מיקרופון בהגדרות האפליקציה (" + esc(e?.name || "") + ").");
       return;
     }
     const chunks = [];
