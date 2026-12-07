@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-10-0-gihari-ai';
+const CACHE_NAME = 'bnapp-v4-10-2-gihari-voice';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;

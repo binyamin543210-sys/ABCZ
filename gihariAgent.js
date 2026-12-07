@@ -179,5 +179,71 @@
     return (data?.candidates?.[0]?.content?.parts || []).filter((p) => p.text).map((p) => p.text).join(" ").trim();
   }
 
-  window.GihariAgent = { transcribe, handle, getKey, setKey, getModel, resetChat: () => { history = []; }, hasKey: () => !!getKey() };
+  // יצירת דיבור טבעי בעברית דרך Gemini 3.8 Flash-Lite TTS (חינמי ב-Free Tier, מחזיר audio/wav)
+  async function synthesizeSpeech(text) {
+    const key = getKey();
+    const clean = String(text || "").replace(/[*_`#<>]/g, " ").replace(/\s+/g, " ").trim();
+    if (!key || !clean) throw new Error("no tts input");
+
+    let singerId = "zohar_argov";
+    try { if (typeof getGihariVoiceKey === "function") singerId = getGihariVoiceKey(); } catch {}
+    const voiceMap = {
+      margalit_tzanani: { voice: "Kore", style: "energetic, warm, confident Israeli Hebrew conversational tone" },
+      ahuva_ozeri:      { voice: "Aoede", style: "gentle, soulful, warm Hebrew conversational tone" },
+      sarit_hadad:      { voice: "Laomedeia", style: "upbeat, cheerful, friendly Hebrew conversational tone" },
+      shlomi_shabat:    { voice: "Sulafat", style: "warm, calm, loving Hebrew conversational tone" },
+      ishay_levi:       { voice: "Orus", style: "smooth, warm Hebrew conversational tone" },
+      eyal_golan:       { voice: "Puck", style: "clear, upbeat, friendly Hebrew conversational tone" },
+      haim_moshe:       { voice: "Charon", style: "calm, clear, pleasant Hebrew conversational tone" },
+      jacky_mekaiten:   { voice: "Fenrir", style: "lively, cheerful Hebrew conversational tone" },
+      zion_golan:       { voice: "Sadachbia", style: "warm, lively, welcoming Hebrew conversational tone" },
+      zohar_argov:      { voice: "Orus", style: "warm, charismatic, natural Hebrew conversational tone" }
+    };
+    const picked = voiceMap[singerId] || voiceMap.zohar_argov;
+
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8500) : null;
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: ctrl ? ctrl.signal : undefined,
+        body: JSON.stringify({
+          model: "gemini-3.8-flash-lite-tts",
+          store: false,
+          input: [{
+            type: "user_input",
+            content: [{
+              type: "text",
+              text: clean,
+              annotations: [{ type: "speech_metadata", style: picked.style }]
+            }]
+          }],
+          response_format: { type: "audio" },
+          generation_config: { speech_config: [{ voice: picked.voice }] }
+        })
+      });
+      if (!res.ok) throw new Error("TTS HTTP " + res.status);
+      const data = await res.json();
+      let b64 = data?.output_audio?.data || "";
+      let mime = data?.output_audio?.mime_type || "audio/wav";
+      if (!b64 && Array.isArray(data?.steps)) {
+        for (const st of data.steps) {
+          if (st?.type !== "model_output" || !Array.isArray(st.content)) continue;
+          for (const c of st.content) {
+            if (c?.type === "audio" && c.data) { b64 = c.data; mime = c.mime_type || mime; }
+          }
+        }
+      }
+      if (!b64) throw new Error("empty tts audio");
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  window.GihariAgent = { synthesizeSpeech, transcribe, handle, getKey, setKey, getModel, resetChat: () => { history = []; }, hasKey: () => !!getKey() };
 })();

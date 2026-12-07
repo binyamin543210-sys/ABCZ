@@ -3242,3 +3242,8 @@ body.dark .fin-pace-red { color: #fca5a5; }
 .gihari-ui-action { opacity: 0.85; font-size: 0.75rem; }
 .gihari-ui-thinking { opacity: 0.6; }
 .gihari-ai-settings { margin-top: 6px; font-size: 0.8rem; }
+.gihari-ui-bot { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.gihari-replay-btn {
+  flex: 0 0 auto; border: none; background: rgba(14,165,233,0.12);
+  border-radius: 999px; padding: 3px 8px; font-size: 0.8rem; cursor: pointer;
+}
