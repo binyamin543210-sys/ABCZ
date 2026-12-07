@@ -2221,7 +2221,10 @@
 
     el("btnFinDelete")?.addEventListener("click", async () => {
       if (!state.editingId) return;
-      if (!confirm("למחוק את הקנייה הזו?")) return;
+      const ok = typeof window.bnappConfirm === "function"
+        ? await window.bnappConfirm("למחוק את הקנייה הזו מהרשימה?", { title: "מחיקת קנייה", confirmText: "כן, מחק", danger: true })
+        : confirm("למחוק את הקנייה הזו?");
+      if (!ok) return;
       await deleteExpense(state.editingId);
       closeEditModal();
       notifyToast("🗑️ הקנייה נמחקה");

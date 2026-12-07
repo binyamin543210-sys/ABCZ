@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue43" />
-  <link rel="stylesheet" href="theme.css?v=blue43" />
+  <link rel="stylesheet" href="styles.css?v=blue44" />
+  <link rel="stylesheet" href="theme.css?v=blue44" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -35,12 +35,12 @@
   <script defer src="travel.js?v=blue43"></script>
   <script defer src="app.js?v=blue43"></script>
   <script defer src="statsTopics.js?v=blue43"></script>
-  <script defer src="finance.js?v=blue43"></script>
+  <script defer src="finance.js?v=blue44"></script>
   <script defer src="weeklySummary.js?v=blue43"></script>
   <script defer src="laundryPlanner.js?v=blue43"></script>
-  <script defer src="gihariTools.js?v=ai4"></script>
-  <script defer src="gihariAgent.js?v=ai4"></script>
-  <script defer src="gihariUI.js?v=ai4"></script>
+  <script defer src="gihariTools.js?v=ai5"></script>
+  <script defer src="gihariAgent.js?v=ai5"></script>
+  <script defer src="gihariUI.js?v=ai5"></script>
 </head>
 
 <body>
@@ -341,6 +341,23 @@
             <span class="setting-label">ג'יחרי (עוזר חכם)</span>
             <button type="button" id="btnGihari" class="primary-pill small">פתח ג'יחרי</button>
           </div>
+
+          <details id="settingsGihariAiCard" class="setting-row gihari-settings-ai-box">
+            <summary class="gihari-settings-ai-summary">
+              <span class="setting-icon">🔑</span>
+              <span class="setting-label">חיבור AI לג'יחרי (מפתח חינמי)</span>
+              <span id="gihariKeyBadge" class="gihari-key-badge">בדיקה…</span>
+            </summary>
+            <div class="gihari-settings-ai-body">
+              <div class="small-text">מפתח חינמי מ-<code>aistudio.google.com/apikey</code> (נשמר במכשיר בלבד).</div>
+              <input id="gihariKeyInput" type="password" dir="ltr" placeholder="הדבק מפתח Gemini API (AIzaSy...)" autocomplete="off" />
+              <div class="gihari-settings-ai-btns">
+                <button id="gihariKeySave" type="button" class="primary-pill small">שמור מפתח</button>
+                <button id="gihariKeyClear" type="button" class="ghost-pill small">מחק מפתח</button>
+              </div>
+              <div id="gihariKeyStatus" class="small-text"></div>
+            </div>
+          </details>
 
           <div class="setting-row">
             <span class="setting-icon">🎨</span>
@@ -825,6 +842,22 @@
       </div>
 
       <div id="gihariLog" class="list-container"></div>
+    </div>
+  </div>
+
+  <!-- ===================== -->
+  <!-- Custom Confirm Modal -->
+  <!-- ===================== -->
+  <div id="bnappConfirmModal" class="modal hidden bnapp-confirm-modal" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-confirm-cancel></div>
+    <div class="modal-content bnapp-confirm-card">
+      <div id="bnappConfirmIcon" class="bnapp-confirm-icon">🗑️</div>
+      <div id="bnappConfirmTitle" class="bnapp-confirm-title">אישור פעולה</div>
+      <div id="bnappConfirmText" class="bnapp-confirm-text"></div>
+      <div class="bnapp-confirm-actions">
+        <button id="bnappConfirmCancel" type="button" class="ghost-pill bnapp-confirm-btn" data-confirm-cancel>ביטול</button>
+        <button id="bnappConfirmOk" type="button" class="primary-pill bnapp-confirm-btn bnapp-confirm-danger">כן, אשר</button>
+      </div>
     </div>
   </div>
 

@@ -499,23 +499,6 @@
     });
     row.parentNode.insertBefore(chips, row);
 
-    // הגדרות AI
-    const det = document.createElement("details");
-    det.className = "gihari-ai-settings";
-    det.innerHTML =
-      `<summary>⚙️ חיבור AI (חינמי)</summary>` +
-      `<div class="small-text" style="margin:6px 0;">מפתח חינמי מ-aistudio.google.com/apikey. נשמר רק במכשיר הזה.</div>` +
-      `<input id="gihariKeyInput" type="password" dir="ltr" placeholder="Gemini API key" autocomplete="off" />` +
-      `<div style="display:flex;gap:6px;margin-top:6px;"><button id="gihariKeySave" type="button" class="primary-pill small">שמור</button>` +
-      `<button id="gihariKeyClear" type="button" class="ghost-pill small">מחק מפתח</button></div>` +
-      `<div id="gihariKeyStatus" class="small-text" style="margin-top:4px;"></div>`;
-    content.appendChild(det);
-
-    const status = () => { const s = $("gihariKeyStatus"); if (s) s.textContent = window.GihariAgent.hasKey() ? "✅ מחובר ל-AI (דיבור + תמלול פעילים)" : "⚠️ לא מחובר – פקודות פשוטות בלבד"; };
-    status();
-    $("gihariKeySave").onclick = () => { const v = $("gihariKeyInput").value.trim(); if (v) { window.GihariAgent.setKey(v); window.GihariAgent.resetChat(); $("gihariKeyInput").value = ""; status(); showToast("🔑 המפתח נשמר"); } };
-    $("gihariKeyClear").onclick = () => { window.GihariAgent.setKey(""); window.GihariAgent.resetChat(); status(); };
-
     // אירועים
     $("gihariSendBtn").onclick = () => { unlockAudio(); const i = $("gihariTextInput"); const t = i.value; i.value = ""; submit(t); };
     $("gihariTextInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("gihariSendBtn").click(); } });
@@ -531,6 +514,98 @@
     modal.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", stopAll));
   }
 
+  // ---------- חיבור AI בהגדרות האפליקציה ----------
+  function updateAiSettingsStatus() {
+    const has = !!(window.GihariAgent && window.GihariAgent.hasKey());
+    const s = $("gihariKeyStatus");
+    if (s) s.textContent = has ? "✅ המפתח פעיל (שיחה, תמלול ודיבור AI מחוברים)" : "⚠️ טרם הוגדר מפתח – ג'יחרי יעבוד במצב פקודות בסיסיות בלבד";
+    const badge = $("gihariKeyBadge");
+    if (badge) {
+      badge.textContent = has ? "מחובר ✅" : "לא מוגדר";
+      badge.classList.toggle("is-connected", has);
+    }
+  }
+
+  function initSettingsAiBox() {
+    const card = $("settingsGihariAiCard");
+    if (!card || card.dataset.bound) { updateAiSettingsStatus(); return; }
+    card.dataset.bound = "1";
+    updateAiSettingsStatus();
+    $("gihariKeySave")?.addEventListener("click", () => {
+      const inp = $("gihariKeyInput");
+      const v = (inp?.value || "").trim();
+      if (!v) return;
+      window.GihariAgent.setKey(v);
+      window.GihariAgent.resetChat();
+      if (inp) inp.value = "";
+      updateAiSettingsStatus();
+      try { showToast("🔑 מפתח ה-AI נשמר בהצלחה"); } catch {}
+    });
+    $("gihariKeyClear")?.addEventListener("click", () => {
+      window.GihariAgent.setKey("");
+      window.GihariAgent.resetChat();
+      updateAiSettingsStatus();
+      try { showToast("המפתח הוסר"); } catch {}
+    });
+  }
+
+  function openAiSettingsInApp() {
+    stopAll();
+    $("gihariModal")?.classList.add("hidden");
+    $("btnHeaderSettings")?.click();
+    setTimeout(() => {
+      const card = $("settingsGihariAiCard");
+      if (card) {
+        card.open = true;
+        try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
+        $("gihariKeyInput")?.focus();
+      }
+    }, 120);
+  }
+
+  // ---------- תיבת אישור מעוצבת (במקום window.confirm של הדפדפן) ----------
+  let confirmResolver = null;
+  function showCustomConfirm(message, opts = {}) {
+    const modal = $("bnappConfirmModal");
+    if (!modal) return Promise.resolve(window.confirm(message));
+    if (confirmResolver) { try { confirmResolver(false); } catch {} confirmResolver = null; }
+
+    const isDelete = opts.danger !== undefined ? !!opts.danger : /למחוק|מחק|הסר/.test(String(message || ""));
+    const iconEl = $("bnappConfirmIcon");
+    const titleEl = $("bnappConfirmTitle");
+    const textEl = $("bnappConfirmText");
+    const okBtn = $("bnappConfirmOk");
+    const cancelBtn = $("bnappConfirmCancel");
+
+    if (iconEl) {
+      iconEl.textContent = opts.icon || (isDelete ? "🗑️" : "✨");
+      iconEl.classList.toggle("is-danger", isDelete);
+    }
+    if (titleEl) titleEl.textContent = opts.title || (isDelete ? "אישור מחיקה" : "אישור פעולה");
+    if (textEl) textEl.textContent = String(message || "");
+    if (okBtn) {
+      okBtn.textContent = opts.confirmText || (isDelete ? "כן, מחק" : "אישור");
+      okBtn.classList.toggle("bnapp-confirm-danger", isDelete);
+    }
+    if (cancelBtn) cancelBtn.textContent = opts.cancelText || "ביטול";
+
+    modal.classList.remove("hidden");
+
+    return new Promise((resolve) => {
+      const finish = (val) => {
+        modal.classList.add("hidden");
+        document.removeEventListener("keydown", onKey);
+        confirmResolver = null;
+        resolve(val);
+      };
+      confirmResolver = finish;
+      const onKey = (e) => { if (e.key === "Escape") finish(false); };
+      document.addEventListener("keydown", onKey);
+      if (okBtn) okBtn.onclick = () => finish(true);
+      modal.querySelectorAll("[data-confirm-cancel]").forEach((el) => { el.onclick = () => finish(false); });
+    });
+  }
+
   function stopAll() {
     try { rec?.abort(); } catch {}
     try { if (recorder) { recorder.onstop = null; stopRecording(); recStream?.getTracks().forEach((t) => t.stop()); recorder = null; } } catch {}
@@ -543,16 +618,40 @@
   }
 
   // ---------- עטיפת הפונקציות הקיימות של app.js (בלי למחוק אותן) ----------
+  function compactGihariSummary() {
+    const sum = $("gihariSummary");
+    if (!sum) return;
+    try {
+      const { dailyLoadMinutes, freeSlots } = computeLoadAndFreeSlots(new Date());
+      const hrs = Math.round((dailyLoadMinutes / 60) * 10) / 10;
+      const loadLabel = dailyLoadMinutes < 180 ? "יום רגוע" : dailyLoadMinutes < 360 ? "עומס בינוני" : "יום עמוס";
+      sum.innerHTML =
+        `<div class="gihari-stat-strip">` +
+          `<span class="gihari-stat-chip">⏱️ ${hrs} ש׳ היום</span>` +
+          `<span class="gihari-stat-chip">📊 ${loadLabel}</span>` +
+          `<span class="gihari-stat-chip">🟢 ${freeSlots.length} חלונות פנויים</span>` +
+        `</div>`;
+    } catch {}
+  }
+
   function wrapExisting() {
     const origOpen = window.openGihariModal;
     if (typeof origOpen === "function" && !origOpen._gihariWrapped) {
       const w = function () {
         origOpen.apply(this, arguments);
         enhanceModal();
+        compactGihariSummary();
         renderMuteBtn();
         const mic = $("gihariMicBtn");
         if (mic) mic.onclick = () => { unlockAudio(); listen(); };
         updateUndoBtn();
+        if (!window.GihariAgent?.hasKey() && $("gihariLog") && !$("gihariLog").children.length) {
+          const tip = document.createElement("div");
+          tip.className = "gihari-msg gihari-ui-msg gihari-ui-action";
+          tip.innerHTML = `💡 לחיבור שיחה חכמה וקול AI: <button type="button" class="ghost-pill small" id="btnJumpAiSettings" style="margin-right:6px;">🔑 הגדר מפתח בהגדרות</button>`;
+          $("gihariLog").appendChild(tip);
+          $("btnJumpAiSettings")?.addEventListener("click", openAiSettingsInApp);
+        }
       };
       w._gihariWrapped = true;
       window.openGihariModal = w;
@@ -592,16 +691,19 @@
   function init() {
     if ("speechSynthesis" in window) { try { window.speechSynthesis.getVoices(); } catch {} }
     wrapExisting();
+    initSettingsAiBox();
     buildFab();
     setTimeout(scanProblems, 4000);
     setInterval(scanProblems, 5 * 60 * 1000);
   }
 
+  window.bnappConfirm = showCustomConfirm;
   window.GihariUI = {
-    confirm: (msg) => Promise.resolve(window.confirm(msg)),
+    confirm: showCustomConfirm,
     submit,
     speak,
-    stopSpeaking
+    stopSpeaking,
+    openAiSettings: openAiSettingsInApp
   };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(init, 0));
