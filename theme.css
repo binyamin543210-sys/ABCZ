@@ -2487,6 +2487,11 @@ main {
   background: var(--bg-soft, rgba(248, 250, 252, 0.9)) !important;
   border: 1px solid rgba(148, 163, 184, 0.24) !important;
 }
+.gihari-replay-btn.is-speaking {
+  background: linear-gradient(135deg, #0ea5e9, #6366f1) !important;
+  color: #fff !important;
+  animation: gihariPulse 1.1s ease-in-out infinite;
+}
 .gihari-chips {
   scrollbar-width: none;
   -ms-overflow-style: none;

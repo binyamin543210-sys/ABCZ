@@ -1,7 +1,8 @@
 /* =====================================================================
    gihariAgent.js – "המוח" של ג'יחרי
    - Gemini API (REST, Function Calling) עם מפתח חינמי מ-Google AI Studio.
-   - המפתח נשמר מקומית במכשיר בלבד (localStorage) – לא נשלח ל-Firebase.
+   - שליטה מלאה בכל האפליקציה דרך GihariTools (יומן, משימות, קניות, כספים, מטרות, נסיעות, חופש/מחלה).
+   - מנוע TTS כפול (gemini-3.8-flash-lite-tts עם גיבוי אוטומטי ל-gemini-3.8-flash-tts) למניעת נפילות מכסה.
    - מנוע גיבוי Offline לפקודות נפוצות בעברית כשאין מפתח/רשת.
    - נטען אחרי gihariTools.js.
    ===================================================================== */
@@ -12,10 +13,10 @@
   const LS_MODEL = "bnapp_gihari_ai_model";
   const DEFAULT_MODEL = "gemini-3.5-flash-lite";
   const API = "https://generativelanguage.googleapis.com/v1beta/models/";
-  const MAX_STEPS = 6;
+  const MAX_STEPS = 7;
   const MAX_HISTORY = 24;
 
-  let history = []; // תוכן השיחה (פורמט Gemini)
+  let history = [];
 
   const getKey = () => { try { return localStorage.getItem(LS_KEY) || ""; } catch { return ""; } };
   const setKey = (k) => { try { localStorage.setItem(LS_KEY, String(k || "").trim()); } catch {} };
@@ -27,18 +28,21 @@
     const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     let heb = "";
     try { heb = new Hebcal.HDate(now).toString("h"); } catch {}
-    const who = state.currentUser === "nana" ? "ננה" : "בנימין";
+    const who = state.currentUser === "nana" ? "ננה" : (state.currentUser === "shared" ? "משותף" : "בנימין");
     return [
-      "אתה ג'יחרי – העוזר האישי הקולי של בנימין וננה באפליקציית היומן BNAPP.",
-      "דבר בעברית קצרה, חמה וברורה (משפט-שניים), כי התשובה מוקראת בקול. בלי אימוג'ים ובלי markdown.",
+      "אתה ג'יחרי – העוזר האישי הקולי של בנימין וננה באפליקציית BNAPP.",
+      "דבר תמיד בעברית טבעית, קצרה, חמה וברורה (משפט או שניים), כי התשובה מוקראת בקול. בלי אימוג'ים ובלי סימני markdown כמו כוכביות.",
       `המשתמש הפעיל כרגע: ${who} (${state.currentUser}). אזור זמן: Asia/Jerusalem.`,
-      `היום ${GihariTools.DAY_NAMES[now.getDay()]}, ${dk}, השעה ${hm}${heb ? `, ${heb}` : ""}.`,
-      "השתמש בכלים כדי לשלוף נתונים אמיתיים ולבצע שינויים – אל תמציא נתונים.",
-      "לפני עדכון/מחיקה/סימון של פריט קיים, אתר אותו עם find_items או get_schedule וקבל id.",
-      "תאריכים לכלים בפורמט YYYY-MM-DD. אם המשתמש אומר 'מחר'/'ביום שלישי' חשב את התאריך המדויק.",
-      "אם חסר פרט הכרחי (למשל שעה לאירוע חדש בלי שעה שניתן להסיק), שאל שאלה קצרה אחת במקום לנחש.",
-      "אל תפעיל מחיקה בלי שהמשתמש ביקש במפורש. אחרי ביצוע פעולה – אשר בקצרה מה נעשה.",
-      "אם נשאלת על דברים שמחוץ לאפליקציה (מיילים/הודעות) – הסבר בנימוס שזה יתווסף בעתיד."
+      `היום יום ${GihariTools.DAY_NAMES[now.getDay()]}, ${dk}, השעה ${hm}${heb ? `, ${heb}` : ""}.`,
+      "יש לך גישה מלאה ושליטה בכל חלקי האפליקציה דרך הכלים שלך:",
+      "1. יומן ומשימות: שליפה, חיפוש, יצירה, הזזה/דחייה, סימון בוצע, מחיקה, משימות ללא תאריך, שעון מעורר, ימי חופש/מחלה וספירה לאחור.",
+      "2. רשימות קניות (רגיל/שבת/פסח/חג): שליפה, הוספת מוצרים, שינוי כמויות (update_shopping_item), סימון כנקנה ומחיקת מוצרים (delete_shopping_item).",
+      "3. כספים והוצאות: סיכום חודשי ותקציב, חיפוש הוצאות (list_expenses), הוספת הוצאה חדשה (add_expense), עריכת הוצאה (update_expense), מחיקת הוצאה או מיזוג כפילויות (delete_expense).",
+      "4. מטרות שבועיות, חישוב זמני נסיעה בין כתובות, תכנון כביסה ומעבר בין מסכי האפליקציה.",
+      "השתמש תמיד בכלים כדי לשלוף נתונים אמיתיים ולבצע שינויים – לעולם אל תגיד שאין לך גישה לכספים או לקניות ולעולם אל תמציא נתונים.",
+      "תאריכים לכלים בפורמט YYYY-MM-DD (או 'undated' למשימה ללא תאריך). חשב תאריכים יחסיים כמו 'מחר' או 'יום חמישי' לפי התאריך של היום.",
+      "אם חסר פרט הכרחי (למשל סכום להוצאה או שעה לפגישה), שאל שאלה קצרה אחת שמסתיימת בסימן שאלה.",
+      "אל תפעיל מחיקה בלי שהמשתמש ביקש למחוק. אחרי ביצוע פעולה אשר בקצרה מה נעשה."
     ].join("\n");
   }
 
@@ -51,7 +55,7 @@
         systemInstruction: { parts: [{ text: systemPrompt() }] },
         contents,
         tools: [{ functionDeclarations: GihariTools.declarations }],
-        generationConfig: { temperature: 0.3 }
+        generationConfig: { temperature: 0.25 }
       })
     });
     if (!res.ok) {
@@ -64,7 +68,6 @@
     return res.json();
   }
 
-  // מחזיר { text, actions:[{name,args,result}] }
   async function askAI(userText) {
     history.push({ role: "user", parts: [{ text: userText }] });
     const actions = [];
@@ -74,7 +77,7 @@
       if (!content || !Array.isArray(content.parts)) {
         throw new Error(data?.promptFeedback?.blockReason ? "הבקשה נחסמה" : "תשובה ריקה מהמודל");
       }
-      history.push(content); // חשוב: מחזירים את התוכן כמות שהוא (כולל חתימות מחשבה)
+      history.push(content);
       const calls = content.parts.filter((p) => p.functionCall);
       if (!calls.length) {
         const text = content.parts.filter((p) => p.text && !p.thought).map((p) => p.text).join(" ").trim();
@@ -97,7 +100,6 @@
   function trimHistory() {
     if (history.length <= MAX_HISTORY) return;
     history = history.slice(-MAX_HISTORY);
-    // חייב להתחיל בהודעת משתמש טקסטואלית
     while (history.length && !(history[0].role === "user" && history[0].parts?.[0]?.text)) history.shift();
   }
 
@@ -108,33 +110,61 @@
     else if (text.includes("מחר")) d.setDate(d.getDate() + 1);
     return dateKeyFromDate(d);
   }
+
   async function offlineAnswer(text) {
     const t = String(text || "").trim();
     if (/בעיות|התנגשו|חפיפ/.test(t)) {
       const r = GihariTools.checkProblems({ days: 3 });
-      return r.count ? `מצאתי ${r.count} בעיות. ${r.problems.slice(0, 3).map((p) => p.text).join(". ")}` : "לא מצאתי בעיות ביומן. הכל נראה טוב.";
+      return r.count ? `מצאתי ${r.count} בעיות. ${r.problems.slice(0, 3).map((p) => p.text).join(". ")}` : "לא מצאתי בעיות ביומן או בכספים. הכל נראה מצוין.";
     }
-    if (/לו"?ז|לוז|מה יש|מה יש לי|אירועים|משימות/.test(t) && !/תוסיף|הוסף/.test(t)) {
+    // מחיקת מוצר מהקניות
+    const delShop = t.match(/(?:תמחק|מחק|תסיר|הסר|תוריד)\s+(?:את\s+)?(.+?)\s+(?:מהקניות|מרשימת הקניות|בקניות)/);
+    if (delShop) {
+      const r = await GihariTools.run("delete_shopping_item", { item: delShop[1] });
+      return r.ok ? `מחקתי את ${r.deleted} מרשימת הקניות.` : (r.error || "לא מצאתי את המוצר ברשימת הקניות.");
+    }
+    // שינוי כמות בקניות
+    const qtyShop = t.match(/(?:תשנה|שנה|תעדכן|עדכן)\s+(?:כמות\s+)?(?:של\s+)?(.+?)\s+ל-?\s*(\d+)/);
+    if (qtyShop) {
+      const r = await GihariTools.run("update_shopping_item", { item: qtyShop[1], qty: Number(qtyShop[2]) });
+      return r.ok ? `עדכנתי את ${r.item} לכמות ${r.qty}.` : (r.error || "לא מצאתי את המוצר.");
+    }
+    // הוספה לקניות
+    const shop = t.match(/(?:תוסיף|תוסיפי|הוסף)\s+(.+?)\s+(?:לקניות|לרשימת הקניות)/);
+    if (shop) {
+      const r = await GihariTools.run("add_shopping_item", { item: shop[1] });
+      return r.ok ? `הוספתי ${r.item} לקניות.` : "לא הצלחתי להוסיף לקניות.";
+    }
+    // הוספת הוצאה לכספים
+    const addExp = t.match(/(?:תוסיף|הוסף|תרשום|רשום)\s+(?:הוצאה|קנייה|קניה)\s+(?:של\s+)?(\d+(?:\.\d+)?)\s*(?:ש"ח|ש״ח|שקל|שקלים|₪)?\s+(?:ב|ל|על\s+)?(.+)/);
+    if (addExp) {
+      const r = await GihariTools.run("add_expense", { amount: Number(addExp[1]), purpose: addExp[2] });
+      return r.ok ? `רשמתי הוצאה של ${r.amount} שקלים ב${r.purpose}.` : (r.error || "לא הצלחתי להוסיף את ההוצאה.");
+    }
+    // סיכום כספים
+    if (/כמה הוצאנו|סיכום כספים|מצב כספים|הוצאות החודש/.test(t)) {
+      const r = await GihariTools.run("get_finance_summary", {});
+      return r.total_ils !== undefined ? `החודש הוצאתם ${Math.round(r.total_ils)} שקלים ב-${r.count} קניות.` : "סיכום הכספים לא זמין כרגע.";
+    }
+    // לו"ז יומי
+    if (/לו"?ז|לוז|מה יש|מה יש לי|אירועים|משימות/.test(t) && !/תוסיף|הוסף|תמחק|מחק/.test(t)) {
       const dk = relDate(t);
       const items = (await GihariTools.run("get_schedule", { date: dk, days: 1 })).days?.[0]?.items || [];
       if (!items.length) return "אין שום דבר ביומן לאותו יום.";
       return items.slice(0, 8).map((i) => `${i.start ? i.start + " " : ""}${i.title}`).join(". ");
     }
-    const shop = t.match(/(?:תוסיף|תוסיפי|הוסף)\s+(.+?)\s+(?:לקניות|לרשימת הקניות)/);
-    if (shop) { const r = await GihariTools.run("add_shopping_item", { item: shop[1] }); return r.ok ? `הוספתי ${shop[1]} לקניות.` : "לא הצלחתי להוסיף."; }
-    if (/בטל|תבטל/.test(t)) { const r = await GihariTools.undoLast(); return r.message; }
+    if (/^(בטל|תבטל)$/.test(t)) { const r = await GihariTools.undoLast(); return r.message; }
     return null;
   }
 
   function friendlyError(e) {
-    if (e?.status === 400 && /API key/i.test(e.message)) return "מפתח ה-AI לא תקין. בדוק אותו בהגדרות של ג'יחרי.";
-    if (e?.status === 401 || e?.status === 403) return "אין הרשאה עם המפתח הנוכחי. בדוק אותו בהגדרות של ג'יחרי.";
-    if (e?.status === 404) return "המודל לא נמצא. נסה לשנות את שם המודל בהגדרות של ג'יחרי.";
-    if (e?.status === 429) return "הגעת למכסה החינמית כרגע. נסה שוב בעוד דקה.";
-    return "הייתה בעיה בחיבור ל-AI.";
+    if (e?.status === 400 && /API key/i.test(e.message)) return "מפתח ה-AI לא תקין. בדוק אותו בהגדרות.";
+    if (e?.status === 401 || e?.status === 403) return "אין הרשאה עם המפתח הנוכחי. בדוק אותו בהגדרות.";
+    if (e?.status === 404) return "המודל לא נמצא.";
+    if (e?.status === 429) return "הגענו למגבלת הדקה החינמית של גוגל. נסה שוב בעוד חצי דקה.";
+    return "הייתה בעיה זמנית בחיבור ל-AI.";
   }
 
-  // נקודת כניסה יחידה: טקסט → תשובה
   async function handle(text) {
     const t = String(text || "").trim();
     if (!t) return { text: "", actions: [] };
@@ -150,10 +180,10 @@
     }
     const off = await offlineAnswer(t);
     if (off) return { text: off, actions: [] };
-    return { text: getKey() ? "אין חיבור לאינטרנט כרגע, ואני יודע לענות רק על פקודות פשוטות." : "כדי שאבין הכל, הדבק מפתח AI בחינם בהגדרות של ג'יחרי. בינתיים אני מבין פקודות פשוטות.", actions: [] };
+    return { text: getKey() ? "אין חיבור לאינטרנט כרגע, ואני יכול לענות רק על פקודות בסיסיות." : "כדי שאבין כל בקשה, הדבק מפתח AI חינמי בהגדרות האפליקציה.", actions: [] };
   }
 
-  // תמלול אודיו דרך Gemini (גיבוי כש-SpeechRecognition לא עובד, למשל ב-WebView)
+  // תמלול אודיו דרך Gemini
   async function transcribe(blob) {
     const key = getKey();
     if (!key) throw new Error("no key");
@@ -179,37 +209,28 @@
     return (data?.candidates?.[0]?.content?.parts || []).filter((p) => p.text).map((p) => p.text).join(" ").trim();
   }
 
-  // יצירת דיבור טבעי בעברית דרך Gemini 3.8 Flash-Lite TTS (חינמי ב-Free Tier, מחזיר audio/wav)
-  async function synthesizeSpeech(text) {
-    const key = getKey();
-    const clean = String(text || "").replace(/[*_`#<>]/g, " ").replace(/\s+/g, " ").trim();
-    if (!key || !clean) throw new Error("no tts input");
+  // נרמול טקסט להקראה חלקה וטבעית בעברית (ללא תאריכי ISO או סימנים שנתקעים ב-TTS)
+  function normalizeHebrewSpeechText(raw) {
+    return String(raw || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, " ")
+      .replace(/(\d{4})-(\d{1,2})-(\d{1,2})/g, (_, _y, m, d) => `${Number(d)}.${Number(m)}`)
+      .replace(/₪\s*(\d+(?:\.\d+)?)/g, "$1 שקלים")
+      .replace(/[*_`#<>~]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
 
-    let singerId = "zohar_argov";
-    try { if (typeof getGihariVoiceKey === "function") singerId = getGihariVoiceKey(); } catch {}
-    const voiceMap = {
-      margalit_tzanani: { voice: "Kore", style: "energetic, warm, confident Israeli Hebrew conversational tone" },
-      ahuva_ozeri:      { voice: "Aoede", style: "gentle, soulful, warm Hebrew conversational tone" },
-      sarit_hadad:      { voice: "Laomedeia", style: "upbeat, cheerful, friendly Hebrew conversational tone" },
-      shlomi_shabat:    { voice: "Sulafat", style: "warm, calm, loving Hebrew conversational tone" },
-      ishay_levi:       { voice: "Orus", style: "smooth, warm Hebrew conversational tone" },
-      eyal_golan:       { voice: "Puck", style: "clear, upbeat, friendly Hebrew conversational tone" },
-      haim_moshe:       { voice: "Charon", style: "calm, clear, pleasant Hebrew conversational tone" },
-      jacky_mekaiten:   { voice: "Fenrir", style: "lively, cheerful Hebrew conversational tone" },
-      zion_golan:       { voice: "Sadachbia", style: "warm, lively, welcoming Hebrew conversational tone" },
-      zohar_argov:      { voice: "Orus", style: "warm, charismatic, natural Hebrew conversational tone" }
-    };
-    const picked = voiceMap[singerId] || voiceMap.zohar_argov;
-
+  async function callSingleGeminiTts(modelName, clean, picked, key) {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8500) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 9000) : null;
     try {
       const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify({
-          model: "gemini-3.8-flash-lite-tts",
+          model: modelName,
           store: false,
           input: [{
             type: "user_input",
@@ -223,7 +244,11 @@
           generation_config: { speech_config: [{ voice: picked.voice }] }
         })
       });
-      if (!res.ok) throw new Error("TTS HTTP " + res.status);
+      if (!res.ok) {
+        const err = new Error(`${modelName} HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       const data = await res.json();
       let b64 = data?.output_audio?.data || "";
       let mime = data?.output_audio?.mime_type || "audio/wav";
@@ -245,5 +270,45 @@
     }
   }
 
-  window.GihariAgent = { synthesizeSpeech, transcribe, handle, getKey, setKey, getModel, resetChat: () => { history = []; }, hasKey: () => !!getKey() };
+  // יצירת דיבור טבעי בעברית עם גיבוי כפול בין שני מודלי TTS חינמיים (מכסות נפרדות ב-Free Tier!)
+  async function synthesizeSpeech(text) {
+    const key = getKey();
+    const clean = normalizeHebrewSpeechText(text);
+    if (!key || !clean) throw new Error("no tts input");
+
+    let singerId = "zohar_argov";
+    try { if (typeof getGihariVoiceKey === "function") singerId = getGihariVoiceKey(); } catch {}
+    const voiceMap = {
+      margalit_tzanani: { voice: "Kore", style: "energetic, warm, confident Israeli Hebrew conversational tone" },
+      ahuva_ozeri:      { voice: "Aoede", style: "gentle, soulful, warm Hebrew conversational tone" },
+      sarit_hadad:      { voice: "Laomedeia", style: "upbeat, cheerful, friendly Hebrew conversational tone" },
+      shlomi_shabat:    { voice: "Sulafat", style: "warm, calm, loving Hebrew conversational tone" },
+      ishay_levi:       { voice: "Orus", style: "smooth, warm Hebrew conversational tone" },
+      eyal_golan:       { voice: "Puck", style: "clear, upbeat, friendly Hebrew conversational tone" },
+      haim_moshe:       { voice: "Charon", style: "calm, clear, pleasant Hebrew conversational tone" },
+      jacky_mekaiten:   { voice: "Fenrir", style: "lively, cheerful Hebrew conversational tone" },
+      zion_golan:       { voice: "Sadachbia", style: "warm, lively, welcoming Hebrew conversational tone" },
+      zohar_argov:      { voice: "Orus", style: "warm, charismatic, natural Hebrew conversational tone" }
+    };
+    const picked = voiceMap[singerId] || voiceMap.zohar_argov;
+
+    try {
+      return await callSingleGeminiTts("gemini-3.8-flash-lite-tts", clean, picked, key);
+    } catch (e1) {
+      console.warn("Primary TTS model fallback to gemini-3.8-flash-tts:", e1?.message || e1);
+      return await callSingleGeminiTts("gemini-3.8-flash-tts", clean, picked, key);
+    }
+  }
+
+  window.GihariAgent = {
+    synthesizeSpeech,
+    normalizeHebrewSpeechText,
+    transcribe,
+    handle,
+    getKey,
+    setKey,
+    getModel,
+    resetChat: () => { history = []; },
+    hasKey: () => !!getKey()
+  };
 })();

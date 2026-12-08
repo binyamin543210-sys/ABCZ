@@ -10,7 +10,7 @@
   const RTDB_BASE_URL = "https://bnapp-ddcbf-default-rtdb.europe-west1.firebasedatabase.app";
   const INBOX_WEBHOOK_URL = `${RTDB_BASE_URL}/expensesInbox.json`;
 
-  const DEDUP_WINDOW_MS = 3 * 60 * 1000; // 3 minutes window to merge duplicate alerts (e.g. Wallet + Card app)
+  const DEDUP_WINDOW_MS = 15 * 60 * 1000; // חלון 15 דקות למיזוג התראות כפולות (למשל Google/Samsung Wallet + אפליקציית אשראי/SMS)
 
   const state = {
     expenses: {}, // { [id]: Expense }
@@ -149,9 +149,9 @@
   // -------------------------
   const CATS = [
     { key: "groceries", icon: "🛒", label: "סופר ומכולת", color: "#22c55e",
-      re: /(רמי\s*לוי|שופרסל|יוחננוף|מגה|ויקטורי|סופר|אושר\s*עד|טיב\s*טעם|חצי\s*חינם|מינימרקט|מכולת|יינות\s*ביתן|קשת\s*טעמים|סיטי\s*מרקט|שוק|shufersal|rami\s*levy|victory|supermarket)/i },
+      re: /(רמי\s*לוי|שופרסל|יוחננוף|מגה|ויקטורי|סופר|אושר\s*עד|טיב\s*טעם|חצי\s*חינם|מינימרקט|מכולת|יינות\s*ביתן|קשת\s*טעמים|סיטי\s*מרקט|שוק|osher\s*ad|shufersal|rami\s*levy|victory|yohananof|supermarket)/i },
     { key: "food", icon: "🍽️", label: "אוכל בחוץ", color: "#f97316",
-      re: /(מסעדה|קפה|ארומה|קופי|פיצה|מקדונלד|בורגר|סושי|שווארמה|פלאפל|בייגל|גלידה|וולט|תן\s*ביס|דומינו|פאפא|מאפה|מאפיית|קונדיטוריה|אגדיר|wolt|10bis|cafe|coffee|pizza|restaurant|burger|aroma|mcdonald)/i },
+      re: /(מסעדה|קפה|ארומה|קופי|פיצה|מקדונלד|בורגר|סושי|שווארמה|פלאפל|בייגל|גלידה|וולט|תן\s*ביס|דומינו|פאפא|מאפה|מאפיי|קונדיטוריה|אגדיר|hamaafe|bakery|wolt|10bis|cafe|coffee|pizza|restaurant|burger|aroma|mcdonald)/i },
     { key: "car", icon: "🚗", label: "דלק ורכב", color: "#3b82f6",
       re: /(דלק|פז|סונול|דור\s*אלון|חניה|פנגו|סלופארק|כביש\s*6|רב[\s-]*קו|רכבת|אגד|מוסך|טסט|ביטוח\s*רכב|gett|uber|paz|sonol|delek|pango|cellopark)/i },
     { key: "health", icon: "💊", label: "בריאות", color: "#ef4444",
@@ -471,6 +471,8 @@
       state.expenses = merged;
       saveLocal();
       renderAll();
+      clearTimeout(mergeExpenseMap._dedupTimer);
+      mergeExpenseMap._dedupTimer = setTimeout(() => { try { dedupAutoExpenses(); } catch {} }, 600);
     }
   }
 
@@ -886,21 +888,160 @@
     };
   }
 
-  // מניעת כפילויות: אותו סכום+מטבע בתוך 3 דקות
-  function findRecentDuplicate(parsedExpense) {
-    const targetTs = Number(parsedExpense.createdAt || Date.now());
-    for (const item of Object.values(state.expenses)) {
-      if (!item) continue;
-      const sameAmount = Math.abs(Number(item.amount) - Number(parsedExpense.amount)) < 0.005;
-      const sameCur = (item.currency || "ILS") === (parsedExpense.currency || "ILS");
-      if (!sameAmount || !sameCur) continue;
+  // עזרי זיהוי ומיזוג כפילויות (אותו סכום+מטבע+משתמש בתוך 15 דקות ממקורות התראה אוטומטיים / ריצת שני מכשירים במקביל)
+  function hhmmToMinutes(t) {
+    const m = String(t || "").match(/^(\d{1,2}):(\d{2})$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
 
-      const itemTs = Number(item.createdAt || item.updatedAt || 0);
-      if (Math.abs(targetTs - itemTs) <= DEDUP_WINDOW_MS) {
-        return item;
+  function normMerchantKey(p) {
+    return stripBidi(String(p || ""))
+      .toLowerCase()
+      .replace(/["'״׳.,\-_/\\()[\]*•]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function isGenericOrUnknownPurpose(p) {
+    const clean = stripBidi(String(p || "")).trim();
+    if (!clean || clean === UNKNOWN_MERCHANT || clean === "קנייה כללית" || clean === "קנייה אוטומטית" || /^קנייה(\s|\(|$)/.test(clean)) {
+      return true;
+    }
+    try { if (isCardLike(clean) || isGenericTitle(clean)) return true; } catch {}
+    return false;
+  }
+
+  function areMerchantsCompatible(p1, p2) {
+    if (isGenericOrUnknownPurpose(p1) || isGenericOrUnknownPurpose(p2)) return true;
+    const k1 = normMerchantKey(p1);
+    const k2 = normMerchantKey(p2);
+    if (!k1 || !k2) return true;
+    return k1 === k2 || k1.includes(k2) || k2.includes(k1);
+  }
+
+  function isAutoSource(item) {
+    const src = String(item?.sourceApp || "").trim();
+    return !item?.fixed && src !== "ידני" && src !== "קבוע";
+  }
+
+  function areDuplicateExpenses(a, b) {
+    if (!a || !b || a.fixed || b.fixed) return false;
+    if (!isAutoSource(a) && !isAutoSource(b)) return false;
+    const sameAmount = Math.abs(Number(a.amount) - Number(b.amount)) < 0.005;
+    const sameCur = (a.currency || "ILS") === (b.currency || "ILS");
+    if (!sameAmount || !sameCur) return false;
+
+    const ownerA = a.owner || "binyamin";
+    const ownerB = b.owner || "binyamin";
+    if (ownerA !== ownerB) return false;
+
+    if (!areMerchantsCompatible(a.purpose, b.purpose)) return false;
+
+    let closeInTime = false;
+    const tsA = Number(a.createdAt || 0);
+    const tsB = Number(b.createdAt || 0);
+    if (tsA > 0 && tsB > 0 && Math.abs(tsA - tsB) <= DEDUP_WINDOW_MS) {
+      closeInTime = true;
+    }
+    if (!closeInTime && a.date && b.date && a.date === b.date) {
+      const mA = hhmmToMinutes(a.time);
+      const mB = hhmmToMinutes(b.time);
+      if (mA !== null && mB !== null && Math.abs(mA - mB) <= 15) {
+        closeInTime = true;
       }
     }
+    return closeInTime;
+  }
+
+  function buildDeterministicAutoId(exp) {
+    const dk = String(exp.date || "").replace(/-/g, "") || "00000000";
+    const ow = exp.owner || "binyamin";
+    const cents = Math.round(Number(exp.amount || 0) * 100);
+    const mins = hhmmToMinutes(exp.time);
+    const slot = mins !== null ? Math.floor(mins / 15) : Math.floor(Number(exp.createdAt || Date.now()) / DEDUP_WINDOW_MS);
+    return `exp_auto_${dk}_${ow}_${cents}_${slot}`;
+  }
+
+  function findRecentDuplicate(parsedExpense) {
+    for (const item of Object.values(state.expenses)) {
+      if (!item) continue;
+      if (areDuplicateExpenses(item, parsedExpense)) return item;
+    }
     return null;
+  }
+
+  // מיזוג וניקוי אוטומטי של רשומות התראה כפולות שכבר נשמרו (למשל משני מקורות או משני מכשירים במקביל)
+  function dedupAutoExpenses() {
+    const list = Object.values(state.expenses).filter((it) => it && !it.fixed && isAutoSource(it));
+    if (list.length < 2) return 0;
+
+    // עדיפות לרשומה עשירה יותר: לא ממתינה, עם שם חנות מזוהה, עם קטגוריה ידנית, וישנה יותר
+    list.sort((a, b) => {
+      const score = (x) =>
+        (x.pending ? 0 : 100) +
+        (isGenericOrUnknownPurpose(x.purpose) ? 0 : 50) +
+        (x.category ? 20 : 0) +
+        (x.details ? 5 : 0);
+      const diff = score(b) - score(a);
+      if (diff !== 0) return diff;
+      return Number(a.createdAt || 0) - Number(b.createdAt || 0);
+    });
+
+    const removedIds = new Set();
+    const fbUpdates = {};
+    let mergedCount = 0;
+
+    for (let i = 0; i < list.length; i++) {
+      const primary = list[i];
+      if (!primary || removedIds.has(primary.id)) continue;
+
+      for (let j = i + 1; j < list.length; j++) {
+        const dup = list[j];
+        if (!dup || removedIds.has(dup.id) || dup.id === primary.id) continue;
+        if (!areDuplicateExpenses(primary, dup)) continue;
+
+        const nextPrimary = { ...primary };
+        let primaryChanged = false;
+        if (isGenericOrUnknownPurpose(nextPrimary.purpose) && !isGenericOrUnknownPurpose(dup.purpose)) {
+          nextPrimary.purpose = dup.purpose;
+          nextPrimary.needsReview = false;
+          primaryChanged = true;
+        }
+        if (nextPrimary.pending && !dup.pending) {
+          nextPrimary.pending = false;
+          primaryChanged = true;
+        }
+        if (!nextPrimary.category && dup.category) {
+          nextPrimary.category = dup.category;
+          primaryChanged = true;
+        }
+        if (dup.details && !String(nextPrimary.details || "").includes(dup.details)) {
+          nextPrimary.details = nextPrimary.details ? `${nextPrimary.details} • ${dup.details}` : dup.details;
+          primaryChanged = true;
+        }
+        if (primaryChanged) {
+          nextPrimary.updatedAt = Date.now();
+          state.expenses[primary.id] = nextPrimary;
+          fbUpdates[`expenses/${primary.id}`] = nextPrimary;
+          list[i] = nextPrimary;
+        }
+
+        delete state.expenses[dup.id];
+        fbUpdates[`expenses/${dup.id}`] = null;
+        removedIds.add(dup.id);
+        mergedCount++;
+      }
+    }
+
+    if (mergedCount > 0) {
+      saveLocal();
+      const db = getDb();
+      if (db) {
+        db.ref().update(fbUpdates).catch((e) => console.warn("dedupAutoExpenses sync failed:", e));
+      }
+      renderAll();
+    }
+    return mergedCount;
   }
 
   const IGNORED_LOG_KEY = "bnapp_fin_ignored_log";
@@ -934,7 +1075,7 @@
       if (dup) {
         // שדרוג רשומה קיימת בלי לשכפל: חנות ידועה / אישור חיוב / פירוט כרטיס
         const patch = {};
-        if ((dup.purpose === UNKNOWN_MERCHANT || !dup.purpose) && exp.purpose !== UNKNOWN_MERCHANT) {
+        if (isGenericOrUnknownPurpose(dup.purpose) && !isGenericOrUnknownPurpose(exp.purpose)) {
           patch.purpose = exp.purpose;
           patch.needsReview = false;
         }
@@ -946,7 +1087,9 @@
         return { saved: false, duplicate: true, expense: dup };
       }
 
-      const saved = await saveExpense(exp);
+      // מזהה דטרמיניסטי לקליטה אוטומטית כדי ששני מכשירים שקוראים את ה-Inbox במקביל לא ייצרו שתי רשומות
+      const autoId = buildDeterministicAutoId(exp);
+      const saved = await saveExpense({ ...exp, id: state.expenses[autoId] ? undefined : autoId });
       if (!silent) {
         if (saved.pending) {
           notifyToast("❓ התקבלה הודעה לא ברורה – תישאלו עליה בסיכום היומי");
@@ -1393,6 +1536,7 @@
         if (db) db.ref().update(updates).catch((e) => console.warn("retro sync failed", e));
         renderAll();
       }
+      dedupAutoExpenses();
     } catch (e) {
       console.warn("retroFixExpenses failed:", e);
     }
@@ -2333,7 +2477,33 @@
     ingestNotification,
     parsePaymentNotification,
     openEditModal,
-    openAutoSetupModal
+    openAutoSetupModal,
+    // ממשק מלא עבור ג'יחרי (קריאה, חיפוש, הוספה, עדכון, מחיקה ומיזוג כפילויות)
+    CATS,
+    saveExpense,
+    deleteExpense,
+    dedupAutoExpenses,
+    getExpense: (id) => (id && state.expenses[id] ? { ...state.expenses[id] } : null),
+    listAll: ({ from, to, owner = "all", query = "", category = "", includePending = false } = {}) => {
+      const q = String(query || "").trim().toLowerCase();
+      const scope = resolveOwnerScope(owner);
+      return Object.values(state.expenses)
+        .filter((it) => {
+          if (!it || !it.date) return false;
+          if (!includePending && it.pending) return false;
+          if (from && it.date < from) return false;
+          if (to && it.date > to) return false;
+          if (scope !== "all" && (it.owner || "binyamin") !== scope) return false;
+          const cat = categoryOf(it);
+          if (category && cat.key !== category && it.category !== category) return false;
+          if (q) {
+            const hay = `${it.purpose || ""} ${it.details || ""} ${cat.label || ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => String(b.date + (b.time || "")).localeCompare(String(a.date + (a.time || ""))));
+    }
   };
 
   if (document.readyState === "loading") {

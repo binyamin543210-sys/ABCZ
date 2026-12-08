@@ -1,9 +1,8 @@
 /* =====================================================================
-   gihariUI.js – הממשק של ג'יחרי
-   - כפתור מיקרופון צף (אזור האגודל) + Badge של בעיות שזוהו.
-   - מנוע דיבור תלת-שכבתי בעברית (Gemini 3.8 TTS → Web Speech he/iw → HTML5 Audio TTS)
-     עצמאי ממתג הצלצול של הטלפון, כך שג'יחרי תמיד מדבר חזרה בשיחה קולית.
-   - שדרוג חלון ג'יחרי הקיים: צ'אט, הקלדה, מיקרופון דו-כיווני, ביטול פעולה, הגדרות AI.
+   gihariUI.js – הממשק ומנוע הקול של ג'יחרי
+   - מנוע השמעה חסין תקלות (WebAudio AudioContext + Gemini Dual-TTS + HTML5 Audio + Web Speech):
+     פותר השמטות אודיו אסינכרוניות אחרי הקלטת מיקרופון וחסימות שקטות ב-Samsung WebView.
+   - כפתור מיקרופון צף + Badge בעיות + תיבת אישור מעוצבת + הגדרות AI במסך ההגדרות.
    - נטען אחרי gihariTools.js ו-gihariAgent.js.
    ===================================================================== */
 (function () {
@@ -14,13 +13,20 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const LS_MUTED = "bnapp_gihari_tts_muted";
   const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+  const IS_ANDROID_WEBVIEW =
+    typeof window.AndroidBridge !== "undefined" ||
+    /; wv\)/i.test(navigator.userAgent || "") ||
+    (/Android/i.test(navigator.userAgent || "") && /Version\/\d/i.test(navigator.userAgent || ""));
 
   let busy = false;
   let rec = null;
   let fab = null;
   let ttsAudio = null;
   let ttsObjUrl = null;
+  let ttsAudioCtx = null;
+  let ttsActiveSource = null;
   let ttsSeq = 0;
+  let activeSpeakBtn = null;
 
   const isMuted = () => { try { return localStorage.getItem(LS_MUTED) === "1"; } catch { return false; } };
   const setMuted = (m) => {
@@ -28,6 +34,20 @@
     if (m) stopSpeaking();
     renderMuteBtn();
   };
+
+  function setActiveSpeakBtn(btn) {
+    if (activeSpeakBtn) activeSpeakBtn.classList.remove("is-speaking");
+    activeSpeakBtn = btn || null;
+    if (activeSpeakBtn) activeSpeakBtn.classList.add("is-speaking");
+  }
+
+  function getAudioCtx() {
+    if (ttsAudioCtx && ttsAudioCtx.state !== "closed") return ttsAudioCtx;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    try { ttsAudioCtx = new Ctx(); } catch { ttsAudioCtx = null; }
+    return ttsAudioCtx;
+  }
 
   function getReplyAudio() {
     if (ttsAudio) return ttsAudio;
@@ -43,11 +63,22 @@
     return a;
   }
 
-  // פתיחת נעילת אודיו של WebView/דפדפן בזמן לחיצת המשתמש
+  // פתיחת נעילת AudioContext + HTMLAudioElement בזמן לחיצת המשתמש (נשאר פתוח לכל הסשן!)
   function unlockAudio() {
     try {
+      const ctx = getAudioCtx();
+      if (ctx) {
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      }
+    } catch {}
+    try {
       const a = getReplyAudio();
-      if (a.paused) {
+      if (a.paused && !ttsActiveSource) {
         a.src = SILENT_WAV;
         a.volume = 0.01;
         const p = a.play();
@@ -66,6 +97,12 @@
 
   function stopSpeaking() {
     ttsSeq++;
+    setActiveSpeakBtn(null);
+    if (ttsActiveSource) {
+      try { ttsActiveSource.onended = null; ttsActiveSource.stop(0); } catch {}
+      try { ttsActiveSource.disconnect(); } catch {}
+      ttsActiveSource = null;
+    }
     try { window.speechSynthesis?.cancel(); } catch {}
     try {
       if (ttsAudio) {
@@ -78,6 +115,9 @@
   }
 
   function cleanForSpeech(raw) {
+    if (window.GihariAgent && typeof window.GihariAgent.normalizeHebrewSpeechText === "function") {
+      return window.GihariAgent.normalizeHebrewSpeechText(raw);
+    }
     return String(raw || "")
       .replace(/<[^>]+>/g, " ")
       .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, " ")
@@ -116,90 +156,41 @@
     return { pitch: 1.0, rate: 1.0 };
   }
 
-  function findLocalHebrewVoice() {
+  // השמעת WAV דרך WebAudio API (עוקף ב-100% חסימות Autoplay אסינכרוניות ב-WebView ובכרום!)
+  async function playWavViaWebAudio(blob, seq) {
+    const ctx = getAudioCtx();
+    if (!ctx || !blob || blob.size < 200 || seq !== ttsSeq) return false;
     try {
-      if (!("speechSynthesis" in window)) return null;
-      const voices = window.speechSynthesis.getVoices() || [];
-      const he = voices.filter((v) => v && v.lang && /^(he|iw)\b/i.test(v.lang.trim()));
-      return (
-        he.find((v) => /avri|hila|natural|wavenet|neural|google|microsoft/i.test(v.name || "")) ||
-        he[0] ||
-        null
-      );
-    } catch { return null; }
-  }
-
-  // שכבה 2: Web Speech API מקומי (רק אם באמת קיים קול עברי ולא מדלג בשקט כמו Samsung TTS ללא עברית)
-  function tryWebSpeechHebrew(clean, seq, preset) {
-    return new Promise((resolve) => {
-      const voice = findLocalHebrewVoice();
-      if (!voice || !("speechSynthesis" in window)) { resolve(false); return; }
-      let settled = false;
-      let startedAt = 0;
-      const done = (ok) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(startGuard);
-        resolve(ok);
-      };
-      const startGuard = setTimeout(() => {
-        if (!startedAt) {
-          try { window.speechSynthesis.cancel(); } catch {}
-          done(false);
-        }
-      }, 750);
-
-      try {
-        if (typeof window.speechSynthesis.resume === "function") window.speechSynthesis.resume();
-        const u = new SpeechSynthesisUtterance(clean);
-        u.voice = voice;
-        u.lang = voice.lang || "he-IL";
-        u.pitch = preset.pitch;
-        u.rate = preset.rate;
-        u.volume = 1.0;
-        u.onstart = () => { if (seq !== ttsSeq) { try { window.speechSynthesis.cancel(); } catch {} done(true); return; } startedAt = Date.now(); };
-        u.onerror = () => done(false);
-        u.onend = () => {
-          const elapsed = startedAt ? (Date.now() - startedAt) : 0;
-          // אם טקסט עברי הסתיים בפחות מ-220ms – המנוע דילג עליו בשקט!
-          if (clean.length > 4 && elapsed < 220) done(false);
-          else done(true);
-        };
-        window.speechSynthesis.cancel();
-        setTimeout(() => {
-          if (seq !== ttsSeq) { done(true); return; }
-          try { window.speechSynthesis.speak(u); } catch { done(false); }
-        }, 40);
-      } catch {
-        done(false);
-      }
-    });
-  }
-
-  // שכבה 3: הקראת אודיו בעברית בחלקים (HTML5 Audio) – עובד בכל WebView גם בלי מנוע TTS בעברית במכשיר
-  function playChunkedTranslateTts(clean, seq, preset) {
-    return new Promise((resolve) => {
-      const chunks = splitSpeechChunks(clean, 175);
-      if (!chunks.length) { resolve(false); return; }
-      const a = getReplyAudio();
-      let idx = 0;
-      const next = () => {
-        if (seq !== ttsSeq || idx >= chunks.length) { resolve(true); return; }
-        const q = chunks[idx++];
-        a.onended = () => next();
-        a.onerror = () => resolve(idx > 1);
-        a.src = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=iw&client=tw-ob&q=${encodeURIComponent(q)}`;
-        a.volume = 1.0;
+      if (ctx.state === "suspended") await ctx.resume();
+      const arr = await blob.arrayBuffer();
+      if (seq !== ttsSeq) return true;
+      const audioBuf = await new Promise((resolve, reject) => {
+        ctx.decodeAudioData(arr.slice(0), resolve, reject);
+      });
+      if (!audioBuf || seq !== ttsSeq) return true;
+      return await new Promise((resolve) => {
         try {
-          a.preservesPitch = true;
-          a.defaultPlaybackRate = preset.rate;
-          a.playbackRate = preset.rate;
-        } catch {}
-        const p = a.play();
-        if (p && typeof p.catch === "function") p.catch(() => resolve(false));
-      };
-      next();
-    });
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          gain.gain.value = 1.22; // הגברה עדינה לבהירות מקסימלית ברמקול הטלפון
+          src.buffer = audioBuf;
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          ttsActiveSource = src;
+          src.onended = () => {
+            if (ttsActiveSource === src) ttsActiveSource = null;
+            try { src.disconnect(); gain.disconnect(); } catch {}
+            resolve(true);
+          };
+          src.start(0);
+        } catch {
+          resolve(false);
+        }
+      });
+    } catch (e) {
+      console.warn("WebAudio decode/play fallback to HTMLAudio:", e?.message || e);
+      return false;
+    }
   }
 
   function playBlobAudio(blob, seq) {
@@ -220,35 +211,160 @@
     });
   }
 
-  // מנוע דיבור ראשי של ג'יחרי: שכבה 1 (Gemini 3.8 TTS) → שכבה 2 (Web Speech עברי מאומת) → שכבה 3 (HTML5 Audio עברי)
-  async function speak(rawText, onDone, force = false) {
-    const finish = () => { if (typeof onDone === "function") { try { onDone(); } catch {} } };
+  // השמעת אודיו עברי בחלקים דרך HTML5 Audio עם גיבוי כפול של שרת TTS
+  function playChunkedTranslateTts(clean, seq, preset) {
+    return new Promise((resolve) => {
+      const chunks = splitSpeechChunks(clean, 170);
+      if (!chunks.length) { resolve(false); return; }
+      const a = getReplyAudio();
+      let idx = 0;
+      let playedAny = false;
+
+      const playChunkUrl = (q, variant) => {
+        if (seq !== ttsSeq) { resolve(true); return; }
+        const url = variant === 0
+          ? `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=iw&client=tw-ob&q=${encodeURIComponent(q)}`
+          : `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=he&client=gtx&q=${encodeURIComponent(q)}`;
+        a.onended = () => { playedAny = true; next(); };
+        a.onerror = () => {
+          if (variant === 0) playChunkUrl(q, 1);
+          else resolve(playedAny);
+        };
+        a.src = url;
+        a.volume = 1.0;
+        try {
+          a.preservesPitch = true;
+          a.defaultPlaybackRate = preset.rate;
+          a.playbackRate = preset.rate;
+        } catch {}
+        const p = a.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (variant === 0) playChunkUrl(q, 1);
+            else resolve(playedAny);
+          });
+        }
+      };
+
+      const next = () => {
+        if (seq !== ttsSeq || idx >= chunks.length) { resolve(playedAny); return; }
+        playChunkUrl(chunks[idx++], 0);
+      };
+      next();
+    });
+  }
+
+  function findLocalHebrewVoice() {
+    try {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      const he = voices.filter((v) => v && v.lang && /^(he|iw)\b/i.test(v.lang.trim()));
+      return (
+        he.find((v) => /avri|hila|natural|wavenet|neural|google|microsoft/i.test(v.name || "")) ||
+        he[0] ||
+        null
+      );
+    } catch { return null; }
+  }
+
+  // Web Speech מקומי עם הגנת Timeout קשיחה כדי שלעולם לא ייתקע בלי onend
+  function tryWebSpeechHebrew(clean, seq, preset) {
+    return new Promise((resolve) => {
+      const voice = findLocalHebrewVoice();
+      if (!voice || !("speechSynthesis" in window)) { resolve(false); return; }
+      let settled = false;
+      let startedAt = 0;
+      const maxMs = Math.min(15000, Math.max(3200, clean.length * 140));
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(startGuard);
+        clearTimeout(maxGuard);
+        resolve(ok);
+      };
+      const startGuard = setTimeout(() => {
+        if (!startedAt) {
+          try { window.speechSynthesis.cancel(); } catch {}
+          done(false);
+        }
+      }, 800);
+      const maxGuard = setTimeout(() => {
+        try { window.speechSynthesis.cancel(); } catch {}
+        done(startedAt > 0);
+      }, maxMs);
+
+      try {
+        if (typeof window.speechSynthesis.resume === "function") window.speechSynthesis.resume();
+        const u = new SpeechSynthesisUtterance(clean);
+        u.voice = voice;
+        u.lang = voice.lang || "he-IL";
+        u.pitch = preset.pitch;
+        u.rate = preset.rate;
+        u.volume = 1.0;
+        u.onstart = () => {
+          if (seq !== ttsSeq) { try { window.speechSynthesis.cancel(); } catch {} done(true); return; }
+          startedAt = Date.now();
+        };
+        u.onerror = () => done(false);
+        u.onend = () => {
+          const elapsed = startedAt ? (Date.now() - startedAt) : 0;
+          if (clean.length > 4 && elapsed < 250) done(false);
+          else done(true);
+        };
+        window.speechSynthesis.cancel();
+        setTimeout(() => {
+          if (seq !== ttsSeq) { done(true); return; }
+          try { window.speechSynthesis.speak(u); } catch { done(false); }
+        }, 50);
+      } catch {
+        done(false);
+      }
+    });
+  }
+
+  // מנוע ההקראה הראשי של ג'יחרי
+  async function speak(rawText, onDone, force = false, btnEl = null) {
+    const finish = () => {
+      setActiveSpeakBtn(null);
+      if (typeof onDone === "function") { try { onDone(); } catch {} }
+    };
     const clean = cleanForSpeech(rawText);
     if (!clean || (!force && isMuted())) { finish(); return; }
 
     stopSpeaking();
     const seq = ttsSeq;
+    if (btnEl) setActiveSpeakBtn(btnEl);
     const preset = getSingerRateAndPitch();
 
-    // שכבה 1: קול AI טבעי בעברית דרך Gemini 3.8 Flash-Lite TTS (ללא עלות ב-Free Tier)
+    // 1) קול AI אנושי בעברית (Gemini 3.8 Flash-Lite TTS + גיבוי אוטומטי ל-Gemini 3.8 Flash TTS) דרך WebAudio!
     if (window.GihariAgent?.hasKey() && navigator.onLine !== false && typeof window.GihariAgent.synthesizeSpeech === "function") {
       try {
         const blob = await window.GihariAgent.synthesizeSpeech(clean);
         if (seq !== ttsSeq) { finish(); return; }
-        const okAi = await playBlobAudio(blob, seq);
+        let okAi = await playWavViaWebAudio(blob, seq);
+        if (!okAi && seq === ttsSeq) okAi = await playBlobAudio(blob, seq);
         if (okAi || seq !== ttsSeq) { finish(); return; }
       } catch (e) {
-        console.warn("Gihari Gemini TTS fallback:", e?.message || e);
+        console.warn("Gihari Gemini dual-TTS fallback:", e?.message || e);
       }
     }
 
     if (seq !== ttsSeq) { finish(); return; }
 
-    // שכבה 2: קול עברי מקומי במכשיר (אם מותקן ופועל באמת)
+    // 2) ב-WebView של אנדרואיד מעדיפים השמעת קובץ אודיו עברי אמיתי לפני speechSynthesis (שלעיתים מדמה דיבור בשקט ב-Samsung WebView)
+    if (IS_ANDROID_WEBVIEW) {
+      if (navigator.onLine !== false) {
+        const okNet = await playChunkedTranslateTts(clean, seq, preset);
+        if (okNet || seq !== ttsSeq) { finish(); return; }
+      }
+      await tryWebSpeechHebrew(clean, seq, preset);
+      finish();
+      return;
+    }
+
+    // 3) בדפדפן רגיל: קודם קול עברי מקומי מאומת, ואם נכשל – השמעת אודיו עברי
     const okLocal = await tryWebSpeechHebrew(clean, seq, preset);
     if (okLocal || seq !== ttsSeq) { finish(); return; }
-
-    // שכבה 3: השמעת אודיו עברי דרך נגן HTML5
     if (navigator.onLine !== false) {
       await playChunkedTranslateTts(clean, seq, preset);
     }
@@ -258,40 +374,56 @@
   // ---------- הודעות בצ'אט ----------
   function addMsg(kind, html, rawSpeakText) {
     const log = $("gihariLog");
-    if (!log) return;
+    if (!log) return null;
     const div = document.createElement("div");
     div.className = "gihari-msg gihari-ui-msg gihari-ui-" + kind;
+    let replayBtn = null;
     if (kind === "bot" && rawSpeakText) {
       const span = document.createElement("span");
       span.innerHTML = html;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "gihari-replay-btn";
-      btn.title = "השמע שוב";
+      btn.title = "השמע / עצור הקראה";
       btn.textContent = "🔊";
       btn.onclick = (ev) => {
         ev.stopPropagation();
         unlockAudio();
-        speak(rawSpeakText, null, true);
+        if (btn.classList.contains("is-speaking")) {
+          stopSpeaking();
+        } else {
+          speak(rawSpeakText, null, true, btn);
+        }
       };
       div.appendChild(span);
       div.appendChild(btn);
+      replayBtn = btn;
     } else {
       div.innerHTML = html;
     }
     log.appendChild(div);
     log.scrollTop = log.scrollHeight;
+    return replayBtn;
   }
 
   function actionLine(a) {
     const r = a.result || {};
     if (r.error || r.cancelled) return "";
     const map = {
-      create_item: `➕ נוצר: ${r.title || ""} ${r.date || ""} ${r.start || ""}`,
-      update_item: `✏️ עודכן: ${r.title || ""} ${r.date || ""} ${r.start || ""}`,
-      set_done: `✔ ${r.done ? "סומן כבוצע" : "סימון בוצע בוטל"}: ${r.title || ""}`,
-      delete_item: `🗑 נמחק: ${r.deleted || ""}`,
-      add_shopping_item: `🛒 נוסף לקניות: ${r.item || ""}`
+      create_item: `➕ נוצר ביומן: ${r.title || ""} ${r.date && r.date !== "undated" ? r.date : "(ללא תאריך)"} ${r.start || ""}`,
+      update_item: `✏️ עודכן ביומן: ${r.title || ""} ${r.date || ""} ${r.start || ""}`,
+      set_done: `✔ ${r.done ? "סומן כבוצע" : "בוטל סימון בוצע"}: ${r.title || ""}`,
+      delete_item: `🗑 נמחק מהיומן: ${r.deleted || ""}`,
+      set_alarm_reminder: r.cancelled ? `🔕 בוטלה התראה: ${r.title || ""}` : `⏰ נקבע שעון מעורר: ${r.title || ""} (${r.alarm_time || ""})`,
+      set_day_status: `🏖️ סטטוס יום (${r.date || ""}): ${r.status === "vacation" ? "חופש" : r.status === "sick" ? "מחלה" : "רגיל"}`,
+      manage_special_countdown: r.deleted ? `🗑 הוסר מספירה לאחור: ${r.deleted}` : (r.title ? `🎉 ספירה לאחור: ${r.title} (${r.date})` : ""),
+      add_shopping_item: `🛒 קניות: ${r.item || ""} (כמות: ${r.qty || 1})`,
+      update_shopping_item: r.deleted ? `🗑 הוסר מהקניות: ${r.deleted}` : `🛒 עודכן בקניות: ${r.item || ""} (כמות: ${r.qty || 1}${r.completed ? " • נקנה" : ""})`,
+      delete_shopping_item: r.deleted_count !== undefined ? `🧹 נוקו ${r.deleted_count} מוצרים שנקנו` : `🗑 הוסר מהקניות: ${r.deleted || ""}`,
+      add_expense: `💰 נוספה הוצאה לכספים: ₪${r.amount} • ${r.purpose || ""}`,
+      update_expense: `✏️ עודכנה הוצאה בכספים: ₪${r.amount} • ${r.purpose || ""}`,
+      delete_expense: r.merged_duplicates !== undefined ? `✨ מוזגו ${r.merged_duplicates} הוצאות כפולות` : `🗑 נמחקה הוצאה: ${r.deleted || ""} (₪${r.amount || ""})`,
+      manage_weekly_goals: r.deleted ? `🗑 נמחקה מטרה: ${r.deleted}` : (r.title ? `🎯 מטרה עודכנה: ${r.title} (${r.weekly_hours} ש׳ בשבוע)` : "")
     };
     return map[a.name] || "";
   }
@@ -310,7 +442,7 @@
     $("gihariLog")?.appendChild(thinking);
     let res;
     try { res = await window.GihariAgent.handle(text); }
-    catch (e) { res = { text: "משהו השתבש, נסה שוב.", actions: [] }; }
+    catch { res = { text: "משהו השתבש, נסה שוב.", actions: [] }; }
     thinking.remove();
     const lines = (res.actions || []).map(actionLine).filter(Boolean);
     if (lines.length) addMsg("action", lines.map(esc).join("<br>"));
@@ -320,13 +452,12 @@
 
     if (res.text) {
       const isQuestion = /\?\s*$/.test(res.text.trim()) && !res.error;
-      addMsg("bot", esc(res.text), res.text);
+      const btn = addMsg("bot", esc(res.text), res.text);
       speak(res.text, () => {
-        // מצב שיחה דו-כיוונית: פותח מיקרופון אוטומטית רק אחרי שג'יחרי סיים לדבר את השאלה!
         if (isQuestion && !$("gihariModal")?.classList.contains("hidden")) {
           setTimeout(() => listen(), 250);
         }
-      });
+      }, false, btn);
     }
   }
 
@@ -348,13 +479,14 @@
   let recTimer = null;
 
   function stopRecording() {
+    unlockAudio();
     try { if (recorder && recorder.state !== "inactive") recorder.stop(); } catch {}
   }
 
   async function recordListen(reason) {
-    if (recorder && recorder.state !== "inactive") { stopRecording(); return; } // לחיצה שנייה = עצור
+    if (recorder && recorder.state !== "inactive") { stopRecording(); return; }
     if (!window.GihariAgent.hasKey()) {
-      const msg = "זיהוי הקול של המכשיר לא זמין כאן (" + (reason || "לא נתמך") + "). הדבק מפתח AI בהגדרות של ג'יחרי כדי שאוכל לתמלל דרך Gemini, או הקלד.";
+      const msg = "זיהוי הקול של המכשיר לא זמין כאן (" + (reason || "לא נתמך") + "). הגדר מפתח AI חינמי בהגדרות כדי שאוכל לתמלל ולדבר, או הקלד.";
       addMsg("bot", esc(msg), msg);
       return;
     }
@@ -365,7 +497,7 @@
     try {
       recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-      addMsg("bot", "אין הרשאת מיקרופון. אם הופיעה בקשת הרשאה – אשר אותה ולחץ שוב על 🎤. אחרת אשר מיקרופון בהגדרות האפליקציה (" + esc(e?.name || "") + ").");
+      addMsg("bot", "אין הרשאת מיקרופון. אשר גישה למיקרופון בהגדרות האפליקציה (" + esc(e?.name || "") + ").");
       return;
     }
     const chunks = [];
@@ -375,9 +507,12 @@
       clearTimeout(recTimer);
       recStream?.getTracks().forEach((t) => t.stop());
       setMic(false);
+      // השהיה קצרצרה לשחרור ערוץ המיקרופון באנדרואיד והחזרת השמע לרמקול המדיה
+      await new Promise((r) => setTimeout(r, 120));
+      unlockAudio();
       const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       recorder = null;
-      if (blob.size < 1500) { addMsg("bot", "לא שמעתי כלום, נסה שוב."); return; }
+      if (blob.size < 1500) { const m = "לא שמעתי כלום, נסה שוב."; const b = addMsg("bot", m, m); speak(m, null, false, b); return; }
       const thinking = document.createElement("div");
       thinking.className = "gihari-msg gihari-ui-msg gihari-ui-thinking";
       thinking.textContent = "מתמלל…";
@@ -385,7 +520,8 @@
       try {
         const text = await window.GihariAgent.transcribe(blob);
         thinking.remove();
-        if (text) submit(text); else { const m = "לא הבנתי, נסה שוב."; addMsg("bot", m, m); speak(m); }
+        if (text) submit(text);
+        else { const m = "לא הבנתי, נסה שוב."; const b = addMsg("bot", m, m); speak(m, null, false, b); }
       } catch (e) {
         thinking.remove();
         addMsg("bot", "התמלול נכשל (" + esc(e?.status || e?.message || "שגיאה") + "). אפשר להקליד.");
@@ -423,7 +559,6 @@
     rec.onend = () => {
       setMic(false);
       if (errCode && errCode !== "no-speech" && errCode !== "aborted") {
-        // שגיאת זיהוי (הרשאה/רשת/שירות חסר) – עוברים להקלטה + תמלול Gemini
         recordListen(errCode);
         return;
       }
@@ -455,7 +590,6 @@
 
     content.classList.add("gihari-sheet");
 
-    // כפתור הפעלה/השתקת דיבור בכותרת החלון
     if (header && !$("gihariMuteBtn")) {
       const muteBtn = document.createElement("button");
       muteBtn.id = "gihariMuteBtn";
@@ -473,7 +607,6 @@
       renderMuteBtn();
     }
 
-    // שורת קלט
     const row = document.createElement("div");
     row.className = "gihari-input-row";
     row.innerHTML =
@@ -482,13 +615,12 @@
       `<button id="gihariUndoBtn" type="button" class="ghost-pill small hidden">↩️ בטל</button>`;
     log.parentNode.insertBefore(row, log);
 
-    // צ'יפים מהירים
     const chips = document.createElement("div");
     chips.className = "gihari-chips";
     [
       ["מה הלו\"ז להיום?", "מה הלו\"ז שלי להיום?"],
-      ["מחר", "מה יש לי מחר?"],
-      ["בדוק בעיות", "בדוק אם יש בעיות ביומן ב-3 הימים הקרובים"],
+      ["סיכום כספים", "מה מצב הכספים וההוצאות שלנו החודש?"],
+      ["בדוק בעיות", "בדוק אם יש בעיות ביומן או בכספים"],
       ["סדר לי את היום", "תסתכל על היום שלי ותציע איך לסדר אותו. אל תשנה כלום בלי לשאול."],
       ["קניות", "מה יש ברשימת הקניות?"]
     ].forEach(([label, q]) => {
@@ -499,7 +631,6 @@
     });
     row.parentNode.insertBefore(chips, row);
 
-    // אירועים
     $("gihariSendBtn").onclick = () => { unlockAudio(); const i = $("gihariTextInput"); const t = i.value; i.value = ""; submit(t); };
     $("gihariTextInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("gihariSendBtn").click(); } });
     $("gihariUndoBtn").onclick = async () => {
@@ -510,7 +641,6 @@
       updateUndoBtn();
     };
 
-    // עצירת האזנה/דיבור בסגירה
     modal.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", stopAll));
   }
 
@@ -563,7 +693,7 @@
     }, 120);
   }
 
-  // ---------- תיבת אישור מעוצבת (במקום window.confirm של הדפדפן) ----------
+  // ---------- תיבת אישור מעוצבת ----------
   let confirmResolver = null;
   function showCustomConfirm(message, opts = {}) {
     const modal = $("bnappConfirmModal");
@@ -617,7 +747,7 @@
     $("gihariUndoBtn")?.classList.toggle("hidden", !window.GihariTools.canUndo());
   }
 
-  // ---------- עטיפת הפונקציות הקיימות של app.js (בלי למחוק אותן) ----------
+  // ---------- עטיפת הפונקציות הקיימות של app.js ----------
   function compactGihariSummary() {
     const sum = $("gihariSummary");
     if (!sum) return;
@@ -656,7 +786,6 @@
       w._gihariWrapped = true;
       window.openGihariModal = w;
     }
-    // כל פקודה קולית והקראה בחלון ג'יחרי עוברות דרך המנוע המשודרג
     window.handleGihariVoiceCommand = (text) => submit(text);
     window.gihariSpeak = (text) => speak(text);
   }
