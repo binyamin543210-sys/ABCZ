@@ -139,6 +139,91 @@
     return out;
   }
 
+  // ---------- נסיעות כבלוקים תפוסים (נחשבות כמו משימה לכל דבר) ----------
+  function travelBlocksForDay(dk, user) {
+    try { return window.BNTravel?.getTravelBlocks ? window.BNTravel.getTravelBlocks(dk, user) : []; } catch { return []; }
+  }
+  function publicTravelBlocks(dk, user) {
+    return travelBlocksForDay(dk, user).map((b) => ({ from: fromMin(b.start), to: fromMin(b.end), label: b.label, for_event: b.title }));
+  }
+
+  /** בודק התנגשות של פריט (ושל הנסיעות שלו) מול אירועים אחרים ומול נסיעות של אירועים אחרים */
+  async function findScheduleConflicts(dk, item, selfId) {
+    if (!item || !item.startTime || !dk || dk === "undated") return { conflicts: [], plan: null };
+    const s = toMin(item.startTime);
+    const e = item.endTime ? toMin(item.endTime) : s + (Number(item.duration) || 60);
+    let plan = null;
+    try {
+      plan = await window.BNTravel?.previewTravel?.(dk, {
+        title: item.title, description: item.description, address: item.address, location: item.address,
+        startTime: item.startTime, endTime: fromMin(e), duration: item.duration, owner: item.owner
+      }, selfId || null);
+    } catch {}
+    const toM = plan?.ok ? plan.toMin : 0;
+    const fromM = plan?.ok ? plan.fromMin : 0;
+    const mine = [{ a: s, b: e, label: "האירוע עצמו" }];
+    if (toM > 0) mine.push({ a: s - toM, b: s, label: "הנסיעה אליו" });
+    if (fromM > 0) mine.push({ a: e, b: e + fromM, label: "נסיעת החזור" });
+
+    const user = item.owner === "shared" || !item.owner ? (state.currentUser || "binyamin") : item.owner;
+    const conflicts = [];
+    const overlap = (x, y) => x.a < y.b && y.a < x.b;
+
+    listEventsForDay(dk, user).forEach((o) => {
+      if (selfId && o.id === selfId) return;
+      if (!o.start || o.done) return;
+      const oa = toMin(o.start);
+      const ob = o.end ? toMin(o.end) : oa + (Number(o.duration) || 60);
+      const hit = mine.find((m) => overlap(m, { a: oa, b: ob }));
+      if (hit) conflicts.push({ kind: "event", text: `${hit.label === "האירוע עצמו" ? "יש חפיפה עם" : hit.label + " חופפת ל"} "${o.title}" (${o.start}–${fromMin(ob)})` });
+    });
+    travelBlocksForDay(dk, user).forEach((b) => {
+      if (selfId && b.eventId === selfId) return;
+      const hit = mine.find((m) => overlap(m, { a: b.start, b: b.end }));
+      if (hit) conflicts.push({ kind: "travel", text: `אתה בנסיעה: ${b.label} (${fromMin(b.start)}–${fromMin(b.end)})` });
+    });
+    return { conflicts, plan };
+  }
+
+  function nextFreeSlotFor(dk, duration) {
+    try {
+      const d = resolveDate(dk);
+      const { freeSlots } = computeLoadAndFreeSlots(d);
+      const slot = freeSlots.find(([a, b]) => b - a >= (Number(duration) || 30));
+      return slot ? { from: fromMin(slot[0]), to: fromMin(slot[1]) } : null;
+    } catch { return null; }
+  }
+
+  async function confirmConflict(title, startTime, conflicts) {
+    const hasTravel = conflicts.some((c) => c.kind === "travel");
+    const lines = conflicts.slice(0, 3).map((c) => "• " + c.text).join("\n");
+    const msg = `${hasTravel ? "⚠️ אתה בנסיעה בזמן הזה." : "⚠️ יש התנגשות ביומן."}\n${lines}\nלקבוע את "${title}" ב-${startTime} בכל זאת?`;
+    return !!(await window.GihariUI?.confirm(msg, {
+      title: hasTravel ? "אתה בנסיעה" : "התנגשות ביומן",
+      icon: hasTravel ? "🚗" : "⚠️",
+      confirmText: "קבע בכל זאת",
+      cancelText: "ביטול",
+      danger: false
+    }));
+  }
+
+  async function travelSummaryFor(dk, id) {
+    try {
+      await window.BNTravel?.autoPlanDay?.(dk);
+      const ev = state.cache.events?.[dk]?.[id];
+      if (ev && (ev.travelToMinutes || ev.travelFromMinutes)) {
+        return {
+          travel_to_minutes: Number(ev.travelToMinutes) || 0,
+          travel_back_minutes: Number(ev.travelFromMinutes) || 0,
+          travel_from: ev.travelOrigin || "",
+          destination: ev.location || ev.address || "",
+          depart_alert_at: ev.reminderTime || ""
+        };
+      }
+    } catch {}
+    return null;
+  }
+
   function getSchedule({ date, days = 1, owner }) {
     const base = resolveDate(date);
     if (!base) return { error: "תאריך לא תקין (YYYY-MM-DD)" };
@@ -149,7 +234,7 @@
     for (let i = 0; i < n; i++) {
       const d = new Date(base); d.setDate(d.getDate() + i);
       const dk = dkOf(d);
-      const dayInfo = { date: dk, weekday: DAY_NAMES[d.getDay()], items: listEventsForDay(dk, user) };
+      const dayInfo = { date: dk, weekday: DAY_NAMES[d.getDay()], items: listEventsForDay(dk, user), travel_blocks: publicTravelBlocks(dk, user === "all" ? null : user) };
       if (statuses[dk]) dayInfo.day_status = statuses[dk];
       if (state.cache.holidays?.[dk]) dayInfo.holiday = state.cache.holidays[dk];
       res.push(dayInfo);
@@ -195,7 +280,8 @@
       return {
         date: dkOf(d),
         load_hours: Math.round(dailyLoadMinutes / 6) / 10,
-        free_slots: freeSlots.map(([s, e]) => ({ from: fromMin(s), to: fromMin(e) }))
+        free_slots: freeSlots.map(([s, e]) => ({ from: fromMin(s), to: fromMin(e) })),
+        travel_blocks_already_excluded: publicTravelBlocks(dkOf(d), state.currentUser)
       };
     } catch { return { error: "לא הצלחתי לחשב חלונות פנויים" }; }
   }
@@ -222,7 +308,7 @@
     return null;
   }
 
-  async function createItem({ title, date, start_time, duration_minutes, type, owner, address, urgency, set_alarm }) {
+  async function createItem({ title, date, start_time, duration_minutes, type, owner, address, urgency, set_alarm, force }) {
     title = String(title || "").trim();
     if (!title) return { error: "חסרה כותרת" };
     const isUndated = String(date || "").toLowerCase() === "undated";
@@ -232,6 +318,19 @@
     const dk = isUndated ? "undated" : dkOf(d);
     const kind = isUndated || type === "task" ? "task" : "event";
     const dur = Math.max(5, Math.min(720, Number(duration_minutes) || (kind === "task" ? 30 : 60)));
+
+    // 🚗 בדיקת התנגשות (גם מול זמני נסיעה) – שמירה רק באישור מפורש של המשתמש
+    if (start_time && !isUndated && !force) {
+      const st = pad(start_time);
+      const chk = await findScheduleConflicts(dk, {
+        title, address, startTime: st, endTime: fromMin(toMin(st) + dur), duration: dur, owner: userOf(owner)
+      }, null);
+      if (chk.conflicts.length) {
+        const okGo = await confirmConflict(title, st, chk.conflicts);
+        if (!okGo) return { cancelled: true, reason: "conflict", conflicts: chk.conflicts.map((c) => c.text), suggestion: nextFreeSlotFor(dk, dur), message: "המשתמש בחר לא לקבוע בגלל ההתנגשות" };
+      }
+    }
+
     const newRef = push(ref(db, `events/${dk}`));
     const id = newRef.key;
     const now = Date.now();
@@ -257,12 +356,15 @@
           if (ts > Date.now()) scheduleDirectReminder({ id, dateKey: dk, ev: obj, targetTs: ts });
         } catch {}
       }
+      const travel = obj.startTime ? await travelSummaryFor(dk, id) : null;
       refreshUi(dk);
-      return { ok: true, id, date: dk, start: obj.startTime || null, title, type: kind };
+      const res = { ok: true, id, date: dk, start: obj.startTime || null, title, type: kind };
+      if (travel) res.travel = travel;
+      return res;
     } catch { return { error: "השמירה נכשלה" }; }
   }
 
-  async function updateItem({ id, query, date, title, new_date, start_time, duration_minutes, owner, address, urgency }) {
+  async function updateItem({ id, query, date, title, new_date, start_time, duration_minutes, owner, address, urgency, force }) {
     const f = getEv(id, date, query);
     if (!f) return { error: "לא נמצא פריט לעדכון – חפש אותו קודם עם find_items" };
     const { dk, id: realId, ev } = f;
@@ -295,6 +397,20 @@
     }
     const paths = [`events/${dk}/${realId}`];
     if (newDk !== dk) paths.push(`events/${newDk}/${realId}`);
+
+    // 🚗 בדיקת התנגשות (כולל זמני נסיעה) כשזזים בזמן/תאריך – רק באישור מפורש של המשתמש
+    const movedInTime = Boolean(start_time || new_date || duration_minutes);
+    if (movedInTime && !force && next.startTime && newDk !== "undated") {
+      const chk = await findScheduleConflicts(newDk, {
+        title: next.title, description: next.description, address: next.address || next.location,
+        startTime: next.startTime, endTime: next.endTime, duration: next.duration, owner: next.owner
+      }, realId);
+      if (chk.conflicts.length) {
+        const okGo = await confirmConflict(next.title || ev.title, next.startTime, chk.conflicts);
+        if (!okGo) return { cancelled: true, reason: "conflict", conflicts: chk.conflicts.map((c) => c.text), suggestion: nextFreeSlotFor(newDk, next.duration || 60), message: "המשתמש בחר לא להזיז בגלל ההתנגשות" };
+      }
+    }
+
     pushUndo(`עדכון "${ev.title}"`, snapshotPaths(paths));
     try {
       if (newDk !== dk) {
@@ -307,8 +423,11 @@
         state.cache.events[dk][realId] = next;
         await set(ref(db, `events/${dk}/${realId}`), next);
       }
+      const travel = next.startTime && newDk !== "undated" ? await travelSummaryFor(newDk, realId) : null;
       refreshUi(newDk);
-      return { ok: true, id: realId, date: newDk, start: next.startTime || null, title: next.title };
+      const res = { ok: true, id: realId, date: newDk, start: next.startTime || null, title: next.title };
+      if (travel) res.travel = travel;
+      return res;
     } catch { return { error: "העדכון נכשל" }; }
   }
 
@@ -878,7 +997,19 @@
           }
         }
       }
+      // 🚗 התנגשות עם זמן נסיעה של אירוע אחר
+      travelBlocksForDay(dk, state.currentUser).forEach((blk) => {
+        items.forEach((it) => {
+          if (it.id === blk.eventId) return;
+          if (toMin(it.start) < blk.end && blk.start < toMin(it.end)) {
+            problems.push({ kind: "travel_overlap", date: dk, text: `"${it.title}" ב-${dk} (${it.start}–${it.end}) נופל על ${blk.label} (${fromMin(blk.start)}–${fromMin(blk.end)})` });
+          }
+        });
+      });
     }
+    try {
+      if (window.BNTravel?.needsHome?.()) problems.push({ kind: "travel_setup", date: todayK, text: "יש אירועים עם יעד אבל חסרה כתובת בית – הגדר אותה בהגדרות כדי שאחשב נסיעות" });
+    } catch {}
 
     const pastKeys = Object.keys(state.cache.events || {}).filter((k) => k < todayK && k !== "undated").slice(-14);
     pastKeys.forEach((dk) => {
@@ -922,10 +1053,10 @@
     { name: "get_undated_tasks", description: "שליפת משימות פתוחות ללא תאריך.", parameters: { type: "OBJECT", properties: {} } },
     { name: "get_free_slots", description: "שליפת חלונות זמן פנויים ועומס שעות ביום מסוים.",
       parameters: { type: "OBJECT", properties: { date: { type: S } } } },
-    { name: "create_item", description: "יצירת אירוע או משימה ביומן (או משימה ללא תאריך אם date='undated'). אפשר להפעיל שעון מעורר עם set_alarm=true.",
-      parameters: { type: "OBJECT", properties: { title: { type: S }, date: { type: S, description: "YYYY-MM-DD או undated" }, start_time: { type: S, description: "HH:MM" }, duration_minutes: { type: N }, type: { type: S, description: "event או task" }, owner: { type: S }, address: { type: S }, urgency: { type: S, description: "today / week / month / none" }, set_alarm: { type: B } }, required: ["title"] } },
-    { name: "update_item", description: "עדכון, הזזה או דחייה של אירוע/משימה קיימים (לפי id או query).",
-      parameters: { type: "OBJECT", properties: { id: { type: S }, query: { type: S }, date: { type: S }, title: { type: S }, new_date: { type: S }, start_time: { type: S }, duration_minutes: { type: N }, owner: { type: S }, address: { type: S }, urgency: { type: S } } } },
+    { name: "create_item", description: "יצירת אירוע או משימה ביומן (או משימה ללא תאריך אם date='undated'). הנסיעה לאירוע עם יעד (כתובת/עיר בכותרת/בתיאור) נוספת אוטומטית. אם יש התנגשות או שהמשתמש בנסיעה – תופיע תיבת אישור למשתמש. אל תשתמש ב-force אלא אם המשתמש אישר במפורש לקבוע למרות ההתנגשות.",
+      parameters: { type: "OBJECT", properties: { title: { type: S }, date: { type: S, description: "YYYY-MM-DD או undated" }, start_time: { type: S, description: "HH:MM" }, duration_minutes: { type: N }, type: { type: S, description: "event או task" }, owner: { type: S }, address: { type: S, description: "כתובת או עיר היעד" }, urgency: { type: S, description: "today / week / month / none" }, set_alarm: { type: B }, force: { type: B } }, required: ["title"] } },
+    { name: "update_item", description: "עדכון, הזזה או דחייה של אירוע/משימה קיימים (לפי id או query). בהזזה בודק התנגשות כולל זמני נסיעה ומבקש אישור מהמשתמש.",
+      parameters: { type: "OBJECT", properties: { id: { type: S }, query: { type: S }, date: { type: S }, title: { type: S }, new_date: { type: S }, start_time: { type: S }, duration_minutes: { type: N }, owner: { type: S }, address: { type: S }, urgency: { type: S }, force: { type: B } } } },
     { name: "set_done", description: "סימון משימה/אירוע כבוצע (done=true) או ביטול סימון (done=false).",
       parameters: { type: "OBJECT", properties: { id: { type: S }, query: { type: S }, date: { type: S }, done: { type: B } } } },
     { name: "delete_item", description: "מחיקת אירוע או משימה מהיומן (מציג תיבת אישור מעוצבת למשתמש).",
@@ -964,9 +1095,30 @@
       parameters: { type: "OBJECT", properties: { action: { type: S, description: "list / set / delete" }, owner: { type: S }, title: { type: S }, weekly_hours: { type: N }, id: { type: S } } } },
     { name: "travel_and_navigation", description: "חישוב זמן נסיעה (action='estimate_travel'), תכנון כביסה (action='laundry_plan'), או מעבר למסך באפליקציה (action='open_screen', screen='calendar'|'tasks'|'shopping'|'stats'|'finance'|'settings'|'daily_summary').",
       parameters: { type: "OBJECT", properties: { action: { type: S }, from_address: { type: S }, to_address: { type: S }, screen: { type: S } }, required: ["action"] } },
-    { name: "check_problems", description: "בדיקת בעיות ביומן ובכספים: חפיפות, משימות באיחור, עומס יתר, וחריגות תקציב.",
+    { name: "set_travel_places", description: "הגדרת כתובת הבית וכתובת העבודה לחישוב נסיעות אוטומטי (ברירת מחדל לעבודה: מקוה ישראל, חולון). לאחר ההגדרה כל הנסיעות מחושבות מחדש.",
+      parameters: { type: "OBJECT", properties: { home_address: { type: S }, work_address: { type: S } } } },
+    { name: "plan_travel", description: "חישוב מחדש של זמני נסיעה אוטומטיים לאירועים עם יעד בטווח ימים קרוב (נקודת מוצא: אירוע קודם / עבודה / בית). התראה תופעל רק ליציאה להלוך.",
+      parameters: { type: "OBJECT", properties: { days: { type: N } } } },
+    { name: "check_problems", description: "בדיקת בעיות ביומן ובכספים: חפיפות (כולל התנגשות עם זמני נסיעה), משימות באיחור, עומס יתר, וחריגות תקציב.",
       parameters: { type: "OBJECT", properties: { days: { type: N } } } }
   ];
+
+  async function setTravelPlaces({ home_address, work_address }) {
+    const tr = window.BNTravel;
+    if (!tr) return { error: "מודול הנסיעות לא זמין" };
+    if (home_address && String(home_address).trim()) tr.setHome(String(home_address).trim());
+    if (work_address && String(work_address).trim()) tr.setWork(String(work_address).trim());
+    const r = await tr.autoPlanRange(14);
+    return { ok: true, home: tr.getHomeAddr() || null, work: tr.getWork(), updated_events: r.changed || 0, needs_home: !tr.getHomeAddr() };
+  }
+
+  async function planTravel({ days }) {
+    const tr = window.BNTravel;
+    if (!tr) return { error: "מודול הנסיעות לא זמין" };
+    if (!tr.getHomeAddr()) return { error: "חסרה כתובת בית", needs_home: true, hint: "בקש מהמשתמש את כתובת הבית וקרא ל-set_travel_places" };
+    const r = await tr.autoPlanRange(Math.max(1, Math.min(30, Number(days) || 14)));
+    return { ok: true, updated_events: r.changed || 0, home: tr.getHomeAddr(), work: tr.getWork() };
+  }
 
   const handlers = {
     get_schedule: getSchedule,
@@ -991,6 +1143,8 @@
     delete_expense: deleteExpenseTool,
     manage_weekly_goals: manageWeeklyGoals,
     travel_and_navigation: travelAndNavigation,
+    set_travel_places: setTravelPlaces,
+    plan_travel: planTravel,
     check_problems: checkProblems
   };
 

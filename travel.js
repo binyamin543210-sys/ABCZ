@@ -322,9 +322,300 @@
     return out;
   }
 
+  // =====================================================================
+  //  תכנון נסיעות אוטומטי: זיהוי יעד (כתובת/כותרת/תיאור), נקודת מוצא חכמה
+  //  (אירוע קודם ← עבודה בשעות העבודה ← בית), בלוקי נסיעה והתראת יציאה בלבד
+  // =====================================================================
+  const LS_WORK = "bnapp_travel_work_v1";
+  const DEFAULT_WORK = "מקוה ישראל, חולון";
+  const MAX_AUTO_MIN = 180;          // מעבר לזה כנראה שגיאת איתור כתובת – לא נרשם אוטומטית
+  const CHAIN_GAP_MIN = 180;         // אירוע קודם/הבא עם מיקום בטווח הזה = שרשור נסיעות
+  const DEPART_BUFFER_MIN = 5;       // התראת יציאה 5 דקות לפני זמן הנסיעה
+
+  const getWork = () => String(readLS(LS_WORK, "") || DEFAULT_WORK);
+  const setWork = (a) => writeLS(LS_WORK, String(a || "").trim());
+  function getHomeAddr() {
+    let h = getHome();
+    if (!h) {
+      try { h = (stateObj()?.settings?.city) || localStorage.getItem("bnapp_city") || ""; } catch { h = ""; }
+    }
+    return String(h || "").trim();
+  }
+
+  const CITIES = [
+    "תל אביב", "תל-אביב", "ירושלים", "חיפה", "ראשון לציון", "פתח תקווה", "אשדוד", "נתניה", "באר שבע", "בני ברק",
+    "חולון", "רמת גן", "אשקלון", "רחובות", "בת ים", "בית שמש", "כפר סבא", "הרצליה", "חדרה", "מודיעין",
+    "לוד", "רמלה", "רעננה", "נס ציונה", "יבנה", "גבעתיים", "הוד השרון", "רמת השרון", "קריית אונו", "אור יהודה",
+    "יהוד", "גבעת שמואל", "קריית גת", "קריית מלאכי", "קריית שמונה", "קריית אתא", "קריית ביאליק", "קריית מוצקין", "קריית ים", "קריית ביאליק",
+    "עכו", "נהריה", "כרמיאל", "טבריה", "צפת", "עפולה", "נצרת", "נצרת עילית", "נוף הגליל", "בית שאן", "אילת", "דימונה", "ערד", "אופקים",
+    "נתיבות", "שדרות", "קיסריה", "זכרון יעקב", "פרדס חנה", "בנימינה", "אור עקיבא", "טירת כרמל", "נשר", "יקנעם",
+    "מגדל העמק", "רמת ישי", "קדימה", "צורן", "תל מונד", "כוכב יאיר", "אבן יהודה", "כפר יונה", "פרדסיה", "טייבה", "טירה",
+    "קלנסווה", "אלעד", "ראש העין", "שוהם", "מזכרת בתיה", "גדרה", "גן יבנה", "קריית עקרון", "באר יעקב", "נס ציונה",
+    "מבשרת ציון", "מעלה אדומים", "אריאל", "מודיעין עילית", "ביתר עילית", "גבעת זאב", "אילות", "רהט", "תל השומר", "סביון",
+    "גני תקווה", "אזור", "בית דגן", "מקווה ישראל", "מקוה ישראל", "עתלית", "חוף כרמל", "דור", "מגדיאל", "נתניה"
+  ];
+  const CITY_RES = Array.from(new Set(CITIES))
+    .sort((a, b) => b.length - a.length)
+    .map((c) => ({ c, re: new RegExp(`(^|[\\s,(\\-–/])[בלמהו]{0,2}${c.replace(/[-\s]/g, "[\\s-]")}(?=$|[\\s,.)!?\\-–:;/])`) }));
+  const REMOTE_RE = /(זום|zoom|אונליין|online|טלפונית|שיחת\s*וידאו|שיחת\s*טלפון|teams|google\s*meet|וירטואלי)/i;
+
+  function getTitleAndDesc(ev) {
+    return [ev?.title, ev?.description].filter(Boolean).join(" . ");
+  }
+
+  /** @returns {{addr:string, source:"location"|"text"}|null} */
+  function extractDestination(ev) {
+    const loc = getLocation(ev);
+    if (loc) return { addr: loc, source: "location" };
+    const text = getTitleAndDesc(ev);
+    if (!text || REMOTE_RE.test(text)) return null;
+    for (const { c, re } of CITY_RES) {
+      if (re.test(text)) return { addr: c.replace(/-/g, " "), source: "text" };
+    }
+    return null;
+  }
+
+  function stateObj() {
+    try { return (typeof state !== "undefined" && state) ? state : null; } catch { return null; }
+  }
+  function dbObj() {
+    try { return (typeof db !== "undefined" && db) ? db : null; } catch { return null; }
+  }
+  function ownerUser(ev) {
+    const o = ev?.owner;
+    if (o === "nana" || o === "binyamin") return o;
+    return stateObj()?.currentUser === "nana" ? "nana" : "binyamin";
+  }
+  function relevantToCurrentUser(ev) {
+    try { return typeof isEventRelevantForUser === "function" ? isEventRelevantForUser(ev, stateObj()?.currentUser || "binyamin") : true; } catch { return true; }
+  }
+  function isDefaultEv(ev) {
+    try { return typeof isDefaultEvent === "function" ? isDefaultEvent(ev) : false; } catch { return false; }
+  }
+
+  /** חלון העבודה של היום עבור המשתמש (לפי סדר היום הקבוע; חופש/מחלה/שישי/שבת = ללא עבודה) */
+  function workWindow(dk, ev) {
+    try {
+      if (typeof getDailyRoutineSpecsForUser !== "function" || typeof parseDateKey !== "function") return null;
+      const d = parseDateKey(dk);
+      const user = ownerUser(ev);
+      const spec = getDailyRoutineSpecsForUser(d.getDay(), dk, user).find(
+        (s) => s.key === "def_work" && (s.owner === "shared" || s.owner === user)
+      );
+      if (!spec) return null;
+      return { start: toMin(spec.startTime), end: toMin(spec.endTime) };
+    } catch { return null; }
+  }
+
+  function dayEntriesWithDest(dk, selfId) {
+    const day = stateObj()?.cache?.events?.[dk] || {};
+    const out = [];
+    Object.entries(day).forEach(([id, ev]) => {
+      if (!ev || id === selfId || ev._id === selfId || ev.isRecurringParent) return;
+      if (!ev.startTime || isDefaultEv(ev)) return;
+      if (ev.completed || ev.completedAt) return;
+      if (!relevantToCurrentUser(ev)) return;
+      const dest = extractDestination(ev);
+      if (!dest) return;
+      const s = toMin(ev.startTime);
+      const e = eventEndMin(ev) ?? (s + 60);
+      out.push({ id: ev._id || id, ev, dest, s, e });
+    });
+    return out;
+  }
+
+  /**
+   * מחשב תוכנית נסיעה לאירוע (בלי לכתוב כלום):
+   * מוצא = אירוע קודם עם מיקום (עד 3 שעות) ← עבודה (אם האירוע בשעות העבודה) ← בית.
+   * חזור = רק אם אין אירוע הבא עם מיקום ב-3 שעות הקרובות (אז הנסיעה הבאה יוצאת מכאן).
+   */
+  async function computePlan(dk, ev, selfId) {
+    const dest = extractDestination(ev);
+    if (!dest) return { reason: "no_destination" };
+    if (!ev.startTime) return { reason: "no_time" };
+    const s = toMin(ev.startTime);
+    const e = eventEndMin(ev) ?? (s + (Number(ev.duration) || 60));
+    const others = dayEntriesWithDest(dk, selfId);
+    const ww = workWindow(dk, ev);
+
+    let prev = null;
+    others.forEach((o) => { if (o.e <= s && s - o.e < CHAIN_GAP_MIN && (!prev || o.e > prev.e)) prev = o; });
+    let next = null;
+    others.forEach((o) => { if (o.s >= e && o.s - e < CHAIN_GAP_MIN && (!next || o.s < next.s)) next = o; });
+
+    let origin;
+    if (prev) origin = { addr: prev.dest.addr, label: prev.ev.title || "אירוע קודם", prevId: prev.id };
+    else if (ww && s >= ww.start && s < ww.end) origin = { addr: getWork(), label: "העבודה", prevId: null };
+    else origin = { addr: getHomeAddr(), label: "הבית", prevId: null };
+
+    if (!origin.addr) return { reason: "needs_home", dest, origin };
+
+    let toMinutes = 0;
+    if (norm(origin.addr) !== norm(dest.addr)) {
+      const r = await estimate(origin.addr, dest.addr);
+      if (!r) return { reason: "estimate_failed", dest, origin };
+      toMinutes = r.minutes;
+      if (toMinutes > MAX_AUTO_MIN) return { reason: "too_far", minutes: toMinutes, dest, origin };
+      if (toMinutes <= 5) toMinutes = 0;
+    }
+
+    let fromMinutes = 0;
+    if (!next && e < 22 * 60) {
+      const backAddr = (ww && e >= ww.start && e < ww.end) ? getWork() : getHomeAddr();
+      if (backAddr && norm(backAddr) !== norm(dest.addr)) {
+        const r2 = await estimate(dest.addr, backAddr);
+        if (r2 && r2.minutes > 5 && r2.minutes <= MAX_AUTO_MIN) fromMinutes = r2.minutes;
+      }
+    }
+    return { ok: true, dest, origin, toMin: toMinutes, fromMin: fromMinutes, next: !!next, startMin: s, endMin: e };
+  }
+
+  /** בלוקי נסיעה ביום (לחסימת זמנים ובדיקת התנגשויות) */
+  function getTravelBlocks(dk, user) {
+    const day = stateObj()?.cache?.events?.[dk] || {};
+    const blocks = [];
+    Object.entries(day).forEach(([id, ev]) => {
+      if (!ev || !ev.startTime || isDefaultEv(ev) || ev.isRecurringParent) return;
+      if (ev.completed || ev.completedAt) return;
+      if (user && user !== "all") {
+        try { if (typeof isEventRelevantForUser === "function" && !isEventRelevantForUser(ev, user)) return; } catch {}
+      }
+      const to = Number(ev.travelToMinutes) || 0;
+      const from = Number(ev.travelFromMinutes) || 0;
+      if (!to && !from) return;
+      const s = toMin(ev.startTime);
+      const e = eventEndMin(ev) ?? (s + (Number(ev.duration) || 60));
+      const dest = getLocation(ev) || "";
+      if (to > 0) blocks.push({ start: s - to, end: s, kind: "to", eventId: ev._id || id, title: ev.title || "", label: `נסיעה ל${dest || ev.title || "אירוע"}` });
+      if (from > 0) blocks.push({ start: e, end: e + from, kind: "from", eventId: ev._id || id, title: ev.title || "", label: `נסיעה חזור מ${dest || ev.title || "אירוע"}` });
+    });
+    return blocks.sort((a, b) => a.start - b.start);
+  }
+
+  let _needsHome = false;
+  let _planRunning = false;
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  function clearReminderFields() {
+    return { remindedAt: null, remindedAt_binyamin: null, remindedAt_nana: null, remindedAt_shared: null };
+  }
+
+  function hasExplicitReminder(ev) {
+    return ev.reminderCustomTs != null || ev.reminderTime != null ||
+      (ev.reminderMinutes !== null && ev.reminderMinutes !== undefined && ev.reminderMinutes !== "");
+  }
+
+  /** מתכנן ומשמר נסיעות לכל אירועי היום; מחזיר כמה אירועים עודכנו */
+  async function autoPlanDay(dk) {
+    const S = stateObj();
+    const day = S?.cache?.events?.[dk];
+    if (!day || !dbObj()) return { changed: 0 };
+    let changed = 0;
+    const entries = Object.entries(day)
+      .filter(([, ev]) => ev && ev.startTime && !ev.isRecurringParent && !isDefaultEv(ev) && !(ev.completed || ev.completedAt) && relevantToCurrentUser(ev))
+      .sort((a, b) => toMin(a[1].startTime) - toMin(b[1].startTime));
+
+    for (const [rawId, ev] of entries) {
+      const id = ev._id || rawId;
+      const manual = (Number(ev.travelToMinutes) > 0 || Number(ev.travelFromMinutes) > 0) && !ev.travelAuto;
+      if (manual) continue;
+      const dest = extractDestination(ev);
+
+      // יעד נעלם (נמחק מהכותרת/כתובת) – מנקים נסיעה אוטומטית ישנה
+      if (!dest) {
+        if (ev.travelAuto) {
+          const patch = { travelToMinutes: 0, travelFromMinutes: 0, isRoundTrip: false, travelAuto: false, travelSig: null, travelOrigin: null };
+          if (ev.travelReminderAuto) Object.assign(patch, { reminderCustomTs: null, reminderTime: null, reminderDate: null, reminderMinutes: null, travelReminderAuto: false, alertTitle: null }, clearReminderFields());
+          Object.assign(ev, patch);
+          try { await update(ref(db, `events/${dk}/${rawId}`), patch); changed++; } catch {}
+        }
+        continue;
+      }
+
+      let plan;
+      try { plan = await computePlan(dk, ev, ev._id || rawId); } catch { continue; }
+      if (!plan.ok) {
+        if (plan.reason === "needs_home") _needsHome = true;
+        continue;
+      }
+
+      const sig = [dk, ev.startTime, ev.endTime || ev.duration || "", plan.dest.addr, plan.origin.addr, plan.next ? "n" : "r"].join("|");
+      if (ev.travelSig === sig) continue;
+
+      const patch = {
+        travelToMinutes: plan.toMin,
+        travelFromMinutes: plan.fromMin,
+        isRoundTrip: plan.fromMin > 0,
+        travelAuto: true,
+        travelSig: sig,
+        travelOrigin: plan.origin.label
+      };
+      if (!getLocation(ev) && plan.dest.source === "text") patch.location = plan.dest.addr;
+
+      // התראה אחת בלבד: ליציאה לנסיעת ההלוך (בלי התראה בתחילת האירוע ובלי התראת חזרה)
+      if (plan.toMin > 0 && (!hasExplicitReminder(ev) || ev.travelReminderAuto)) {
+        const d = parseDateKey(dk);
+        const startTs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(plan.startMin / 60), plan.startMin % 60, 0, 0).getTime();
+        const depTs = startTs - (plan.toMin + DEPART_BUFFER_MIN) * 60000;
+        const dep = new Date(depTs);
+        Object.assign(patch, {
+          reminderCustomTs: depTs,
+          reminderDate: dk,
+          reminderTime: `${pad2(dep.getHours())}:${pad2(dep.getMinutes())}`,
+          reminderMinutes: null,
+          travelReminderAuto: true,
+          alertTitle: `הגיע הזמן לצאת ל${plan.dest.addr}, ${ev.title || "לאירוע"}`
+        }, clearReminderFields());
+      } else if (plan.toMin === 0 && ev.travelReminderAuto) {
+        Object.assign(patch, { reminderCustomTs: null, reminderTime: null, reminderDate: null, reminderMinutes: null, travelReminderAuto: false, alertTitle: null }, clearReminderFields());
+      }
+
+      Object.assign(ev, patch);
+      try { await update(ref(db, `events/${dk}/${rawId}`), patch); changed++; } catch (e) { console.warn("travel plan save failed", e); }
+    }
+
+    if (changed) {
+      try { renderCalendar(); } catch {}
+      try { if (!document.getElementById("dayModal")?.classList.contains("hidden")) renderDayEvents(dk); } catch {}
+    }
+    return { changed };
+  }
+
+  async function autoPlanRange(days = 14) {
+    if (_planRunning) return { changed: 0, busy: true };
+    _planRunning = true;
+    let total = 0;
+    try {
+      const base = new Date();
+      for (let i = 0; i < days; i++) {
+        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+        const dk = typeof dateKeyFromDate === "function" ? dateKeyFromDate(d) : null;
+        if (!dk) continue;
+        const r = await autoPlanDay(dk);
+        total += r.changed || 0;
+      }
+    } catch (e) { console.warn("autoPlanRange failed", e); }
+    finally { _planRunning = false; }
+    return { changed: total, needsHome: _needsHome };
+  }
+
+  /** תצוגה מקדימה לפני שמירה (לג'יחרי) – לא כותב כלום */
+  async function previewTravel(dk, evLike, selfId) {
+    try { return await computePlan(dk, evLike, selfId || null); } catch { return { reason: "error" }; }
+  }
+
+  function startAutoPlanner() {
+    setTimeout(() => autoPlanRange(14), 9000);
+    setInterval(() => autoPlanRange(14), 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(() => autoPlanRange(14), 1500); });
+  }
+  if (typeof window !== "undefined") startAutoPlanner();
+
   window.BNTravel = {
     PRESETS, initForm, buildFields, estimate, findOrigin, getHome, setHome, getPlaces, savePlace, fmt, learn,
     getLocation,
-    totalMinutes: (ev) => (Number(ev?.travelToMinutes) || 0) + (Number(ev?.travelFromMinutes) || 0)
+    totalMinutes: (ev) => (Number(ev?.travelToMinutes) || 0) + (Number(ev?.travelFromMinutes) || 0),
+    getWork, setWork, getHomeAddr, extractDestination, getTravelBlocks,
+    autoPlanDay, autoPlanRange, previewTravel, needsHome: () => _needsHome && !getHomeAddr()
   };
 })();

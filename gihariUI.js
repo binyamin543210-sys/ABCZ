@@ -409,9 +409,14 @@
   function actionLine(a) {
     const r = a.result || {};
     if (r.error || r.cancelled) return "";
+    const tv = (t) => (t && (t.travel_to_minutes || t.travel_back_minutes))
+      ? ` • 🚗 ${t.travel_to_minutes || 0} דק׳ מ${t.travel_from || "המוצא"}${t.depart_alert_at ? ` (התראת יציאה ${t.depart_alert_at})` : ""}`
+      : "";
     const map = {
-      create_item: `➕ נוצר ביומן: ${r.title || ""} ${r.date && r.date !== "undated" ? r.date : "(ללא תאריך)"} ${r.start || ""}`,
-      update_item: `✏️ עודכן ביומן: ${r.title || ""} ${r.date || ""} ${r.start || ""}`,
+      create_item: `➕ נוצר ביומן: ${r.title || ""} ${r.date && r.date !== "undated" ? r.date : "(ללא תאריך)"} ${r.start || ""}${tv(r.travel)}`,
+      update_item: `✏️ עודכן ביומן: ${r.title || ""} ${r.date || ""} ${r.start || ""}${tv(r.travel)}`,
+      set_travel_places: `🏠 כתובות נסיעה עודכנו • עבודה: ${r.work || ""}`,
+      plan_travel: `🚗 זמני נסיעה חושבו מחדש (${r.updated_events || 0} אירועים)`,
       set_done: `✔ ${r.done ? "סומן כבוצע" : "בוטל סימון בוצע"}: ${r.title || ""}`,
       delete_item: `🗑 נמחק מהיומן: ${r.deleted || ""}`,
       set_alarm_reminder: r.cancelled ? `🔕 בוטלה התראה: ${r.title || ""}` : `⏰ נקבע שעון מעורר: ${r.title || ""} (${r.alarm_time || ""})`,
@@ -679,6 +684,35 @@
     });
   }
 
+  // ---------- כתובות בית/עבודה לחישוב נסיעות ----------
+  function updateTravelPlacesStatus() {
+    const tr = window.BNTravel;
+    if (!tr) return;
+    const home = tr.getHomeAddr();
+    const s = $("travelPlacesStatus");
+    if (s) s.textContent = home ? `✅ בית: ${home} • עבודה: ${tr.getWork()}` : "⚠️ חסרה כתובת בית – בלעדיה אי אפשר לחשב נסיעות";
+    const b = $("travelPlacesBadge");
+    if (b) { b.textContent = home ? "מוגדר ✅" : "חסר בית"; b.classList.toggle("is-connected", !!home); }
+  }
+
+  function initTravelPlacesBox() {
+    const card = $("settingsTravelPlacesCard");
+    if (!card || card.dataset.bound || !window.BNTravel) return;
+    card.dataset.bound = "1";
+    const hi = $("travelHomeAddrInput"), wi = $("travelWorkAddrInput");
+    if (hi) hi.value = window.BNTravel.getHome() || "";
+    if (wi) wi.value = window.BNTravel.getWork() || "";
+    updateTravelPlacesStatus();
+    $("travelPlacesSave")?.addEventListener("click", async () => {
+      window.BNTravel.setHome((hi?.value || "").trim());
+      window.BNTravel.setWork((wi?.value || "").trim());
+      updateTravelPlacesStatus();
+      try { showToast("🚗 כתובות נשמרו – מחשב נסיעות…"); } catch {}
+      const r = await window.BNTravel.autoPlanRange(14);
+      try { showToast(`🚗 עודכנו ${r.changed || 0} אירועים עם זמני נסיעה`); } catch {}
+    });
+  }
+
   function openAiSettingsInApp() {
     stopAll();
     $("gihariModal")?.classList.add("hidden");
@@ -821,6 +855,7 @@
     if ("speechSynthesis" in window) { try { window.speechSynthesis.getVoices(); } catch {} }
     wrapExisting();
     initSettingsAiBox();
+    initTravelPlacesBox();
     buildFab();
     setTimeout(scanProblems, 4000);
     setInterval(scanProblems, 5 * 60 * 1000);

@@ -6684,7 +6684,7 @@ function triggerReminderAlert(item) {
   if (id !== "test" && id !== "test-manual" && ev && !shouldRemindCurrentUser(ev)) {
     return;
   }
-  const titleText = ev?.title || "אירוע / משימה";
+  const titleText = ev?.alertTitle || ev?.title || "אירוע / משימה";
   const timeInfo = ev?.startTime ? `שעה: ${ev.startTime}` : (ev?.reminderTime ? `שעת תזכורת: ${ev.reminderTime}` : "");
   const notifBody = timeInfo ? `${titleText} • ${timeInfo}` : titleText;
   const snoozeMins = getSnoozeMinutes();
@@ -7161,6 +7161,11 @@ function computeLoadAndFreeSlots(date) {
     const [sh, sm] = ev.startTime.split(":").map(Number);
     const [eh, em] = ev.endTime.split(":").map(Number);
     busySegments.push([sh * 60 + sm, eh * 60 + em]);
+    // 🚗 זמן נסיעה נחשב זמן תפוס (הלוך לפני האירוע, חזור אחריו)
+    const tTo = Number(ev.travelToMinutes) || 0;
+    const tFrom = Number(ev.travelFromMinutes) || 0;
+    if (tTo > 0) busySegments.push([Math.max(0, sh * 60 + sm - tTo), sh * 60 + sm]);
+    if (tFrom > 0) busySegments.push([eh * 60 + em, Math.min(1440, eh * 60 + em + tFrom)]);
   });
 
   busySegments.sort((a, b) => a[0] - b[0]);

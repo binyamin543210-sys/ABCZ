@@ -1,4 +1,4 @@
-importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
+﻿importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js");
 
 firebase.initializeApp({
@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-12-0-full-agent-dedup';
+const CACHE_NAME = 'bnapp-v4-13-0-travel-planner';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;

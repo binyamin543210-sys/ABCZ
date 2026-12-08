@@ -32,15 +32,15 @@
   
   <!-- Singers Profiles + App -->
   <script defer src="singersProfiles.js?v=blue43"></script>
-  <script defer src="travel.js?v=blue43"></script>
+  <script defer src="travel.js?v=trv1"></script>
   <script defer src="app.js?v=blue43"></script>
   <script defer src="statsTopics.js?v=blue43"></script>
   <script defer src="finance.js?v=blue45"></script>
   <script defer src="weeklySummary.js?v=blue43"></script>
   <script defer src="laundryPlanner.js?v=blue43"></script>
-  <script defer src="gihariTools.js?v=ai6"></script>
-  <script defer src="gihariAgent.js?v=ai6"></script>
-  <script defer src="gihariUI.js?v=ai6"></script>
+  <script defer src="gihariTools.js?v=ai7"></script>
+  <script defer src="gihariAgent.js?v=ai7"></script>
+  <script defer src="gihariUI.js?v=ai7"></script>
 </head>
 
 <body>
@@ -356,6 +356,23 @@
                 <button id="gihariKeyClear" type="button" class="ghost-pill small">מחק מפתח</button>
               </div>
               <div id="gihariKeyStatus" class="small-text"></div>
+            </div>
+          </details>
+
+          <details id="settingsTravelPlacesCard" class="setting-row gihari-settings-ai-box">
+            <summary class="gihari-settings-ai-summary">
+              <span class="setting-icon">🚗</span>
+              <span class="setting-label">כתובות לחישוב נסיעות אוטומטי</span>
+              <span id="travelPlacesBadge" class="gihari-key-badge">בדיקה…</span>
+            </summary>
+            <div class="gihari-settings-ai-body">
+              <div class="small-text">האפליקציה מוסיפה לבד זמן נסיעה לאירועים עם יעד (כתובת או עיר בכותרת/תיאור). נקודת המוצא: האירוע הקודם ← העבודה בשעות העבודה ← הבית.</div>
+              <input id="travelHomeAddrInput" type="text" dir="rtl" placeholder="כתובת הבית (למשל: הרצל 10, ראשון לציון)" autocomplete="off" />
+              <input id="travelWorkAddrInput" type="text" dir="rtl" placeholder="כתובת העבודה" autocomplete="off" />
+              <div class="gihari-settings-ai-btns">
+                <button id="travelPlacesSave" type="button" class="primary-pill small">שמור וחשב נסיעות</button>
+              </div>
+              <div id="travelPlacesStatus" class="small-text"></div>
             </div>
           </details>
 
