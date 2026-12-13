@@ -497,7 +497,18 @@
   const pad2 = (n) => String(n).padStart(2, "0");
 
   function clearReminderFields() {
-    return { remindedAt: null, remindedAt_binyamin: null, remindedAt_nana: null, remindedAt_shared: null };
+    return {
+      remindedAt: null,
+      remindedAt_binyamin: null,
+      remindedAt_nana: null,
+      remindedAt_shared: null,
+      notifiedAt: null,
+      notifiedAt_binyamin: null,
+      notifiedAt_nana: null,
+      notifiedAt_shared: null,
+      alreadyTriggered: null,
+      notifiedForTs: null
+    };
   }
 
   function hasExplicitReminder(ev) {
@@ -558,6 +569,17 @@
         const startTs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(plan.startMin / 60), plan.startMin % 60, 0, 0).getTime();
         const depTs = startTs - (plan.toMin + DEPART_BUFFER_MIN) * 60000;
         const dep = new Date(depTs);
+        const prevDepTs = Number(ev.reminderCustomTs) || 0;
+        const alreadyFired = Boolean(
+          ev.alreadyTriggered ||
+          ev.notifiedAt ||
+          ev.remindedAt ||
+          ev.remindedAt_binyamin ||
+          ev.remindedAt_nana ||
+          ev.remindedAt_shared
+        );
+        // מאפסים דגל התראה רק אם שעת היציאה החדשה היא בעתיד וזזה בדקה לפחות מהקודמת
+        const shouldResetTriggered = depTs > Date.now() && (!alreadyFired || Math.abs(depTs - prevDepTs) >= 60000);
         Object.assign(patch, {
           reminderCustomTs: depTs,
           reminderDate: dk,
@@ -565,7 +587,7 @@
           reminderMinutes: null,
           travelReminderAuto: true,
           alertTitle: `הגיע הזמן לצאת ל${plan.dest.addr}, ${ev.title || "לאירוע"}`
-        }, clearReminderFields());
+        }, shouldResetTriggered ? clearReminderFields() : {});
       } else if (plan.toMin === 0 && ev.travelReminderAuto) {
         Object.assign(patch, { reminderCustomTs: null, reminderTime: null, reminderDate: null, reminderMinutes: null, travelReminderAuto: false, alertTitle: null }, clearReminderFields());
       }

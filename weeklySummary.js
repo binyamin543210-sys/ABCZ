@@ -118,7 +118,7 @@
       .map((c) => `<div class="ws-row">${c.icon} ${esc(c.label)}: <strong dir="ltr">${fmt0(c.total)}</strong> <small>${c.count} קניות</small></div>`)
       .join("") || `<div class="ws-row">לא היו הוצאות השבוע 🎉</div>`;
     const warns = m.warns.map((w) => `<div class="fin-warn fin-warn-${w.level}">${esc(w.text)}</div>`).join("");
-    const pending = m.pending ? `<div class="fin-warn fin-warn-warn">❓ ${m.pending} הודעות לא ברורות ממתינות לתשובה בסיכום היומי</div>` : "";
+    const pending = m.pending ? `<div class="fin-warn fin-warn-warn clickable" data-fin-open-first-question="1" title="לחץ לצפייה בפרטי העסקה">❓ ${m.pending} הודעות לא ברורות ממתינות לתשובה (לחץ לפרטים)</div>` : "";
 
     return `
       <div class="ws-title">💰 השבוע שהיה</div>
@@ -128,7 +128,7 @@
       ${warns}${pending}
       <div class="ws-title">📅 החודש עד כה</div>
       <div class="ws-row">${paceIcon} <strong>${paceTxt}</strong> – ${fmt0(m.pace.varSpent)} מתוך ${fmt0(f.BUDGET.variable)} (נשארו ${fmt0(Math.max(0, m.pace.remaining))})</div>
-      <div class="ws-row">🏆 ימים בלי הוצאה: <strong>${m.pace.zeroDays}</strong></div>
+      <div class="ws-row">🏆 ימים בעמידה בתקציב היומי (עד ${fmt0(m.pace.dailyBudgetCap)}): <strong>${m.pace.daysWithinBudget} מתוך ${m.pace.elapsedDays}</strong></div>
       <div class="ws-title">🏷️ הנושאים הגדולים השבוע</div>
       ${cats}
       <div class="ws-goalbox">
@@ -166,7 +166,7 @@
         ideas.push(`☕ "${g.name}" ${g.count} פעמים השבוע (${fmt0(g.total)}) – בקצב כזה זה ~${fmt0(g.monthly)} בחודש.`);
       });
       if (m.pace.level !== "green") ideas.push(`🚦 הקצב החודשי ${m.pace.level === "red" ? "חורג" : "על הגבול"} – לכן התקציב לשבוע הקרוב מחושב מחדש (${fmt0(m.next.allowance)}). עדיף להקדים קניות גדולות לשבוע שבו יש מרווח.`);
-      if (m.pace.zeroDays > 0) ideas.push(`🏆 ${m.pace.zeroDays} ימי אפס הוצאות החודש – נסו להוסיף עוד אחד השבוע.`);
+      if (m.pace.elapsedDays > 0) ideas.push(`🏆 ימים בעמידה בתקציב היומי (עד ${fmt0(m.pace.dailyBudgetCap)}): ${m.pace.daysWithinBudget} מתוך ${m.pace.elapsedDays} החודש – המשיכו כך!`);
       ideas.push(`🛒 לפני סופר: רשימה מסודרת + תקרה מוגדרת. קניות בלי רשימה בדרך כלל עולות 15–20% יותר.`);
       void f;
     }

@@ -12,9 +12,31 @@ function isUpdatedNativeApk() {
   return hasNativeAndroidBridge() && typeof window.AndroidBridge.getSnoozeMinutes === "function";
 }
 
+const APP_SESSION_OPENED_AT = Date.now();
+
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue35").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue46").then((reg) => {
     try { reg.update(); } catch (e) {}
+    try {
+      reg.addEventListener("updatefound", () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) {
+            try {
+              if (typeof showPwaUpdateBanner === "function") showPwaUpdateBanner();
+            } catch {}
+          }
+        });
+      });
+    } catch {}
+    setTimeout(() => {
+      try {
+        if (typeof postToServiceWorker === "function") {
+          postToServiceWorker({ type: "GET_SW_FIRED_REMINDERS" });
+        }
+      } catch {}
+    }, 300);
   }).catch(() => {});
 
   navigator.serviceWorker.addEventListener("message", (event) => {
@@ -36,6 +58,11 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
     if (msg.type === "SW_REMINDER_FIRED" && msg.key) {
       if (typeof window._onSwReminderFired === "function") {
         window._onSwReminderFired(msg);
+      }
+    }
+    if (msg.type === "SW_FIRED_REMINDERS_SYNC" && msg.items) {
+      if (typeof window._onSwFiredRemindersSync === "function") {
+        window._onSwFiredRemindersSync(msg.items);
       }
     }
   });
@@ -2067,16 +2094,25 @@ function isEndBeforeStart(start, end) {
   return timeToMinutes(end) <= timeToMinutes(start);
 }
 
+function getEventRangeMinutes(ev) {
+  if (!ev || !ev.startTime) return null;
+  const start = timeToMinutes(ev.startTime);
+  if (!Number.isFinite(start)) return null;
+  let end = ev.endTime ? timeToMinutes(ev.endTime) : null;
+  if (!Number.isFinite(end)) {
+    const dur = Number(ev.duration);
+    end = start + (Number.isFinite(dur) && dur > 0 ? dur : 30);
+  }
+  return { start, end };
+}
+
 function eventsOverlap(a, b) {
-  if (!a.startTime || !b.startTime) return false;
+  const ra = getEventRangeMinutes(a);
+  const rb = getEventRangeMinutes(b);
+  if (!ra || !rb) return false;
 
-  const aStart = timeToMinutes(a.startTime);
-  const aEnd   = timeToMinutes(a.endTime || a.startTime);
-  const bStart = timeToMinutes(b.startTime);
-  const bEnd   = timeToMinutes(b.endTime || b.startTime);
-
- // התנגשות גם אם זה בדיוק באותה דקה
-return aStart <= bEnd && bStart <= aEnd;
+  // חפיפה קיימת רק כשיש זמן משותף בפועל (> 0 דקות); אירועים צמודים (endA === startB) אינם חופפים
+  return ra.start < rb.end && rb.start < ra.end;
 }
 
 function isRelevantByOwner(existingOwner, newOwner) {
@@ -2089,8 +2125,11 @@ function findConflicts(dateKey, newEvent, excludeId = null) {
   const conflicts = [];
 
   Object.entries(dayEvents).forEach(([id, ev]) => {
+    if (!ev) return;
     if (excludeId && id === excludeId) return;
     if (isDefaultEvent(ev)) return;
+    if (ev.completed || ev.completedAt) return;
+    if (typeof shouldHideRecurringParentOnDate === "function" && shouldHideRecurringParentOnDate(ev, id, dateKey, dayEvents)) return;
     if (!isRelevantByOwner(ev.owner, newEvent.owner)) return;
     if (!eventsOverlap(ev, newEvent)) return;
 
@@ -2748,10 +2787,9 @@ async function moveItemsToDate(items, toDk, newStartTime) {
     // תזכורת ישנה כבר לא רלוונטית
     updatedObj.reminderCustomTs = null;
     updatedObj.reminderDate = null;
-    updatedObj.remindedAt = null;
-    updatedObj.remindedAt_binyamin = null;
-    updatedObj.remindedAt_nana = null;
-    updatedObj.remindedAt_shared = null;
+    Object.assign(updatedObj, getClearRemindedPayload());
+    clearLocalTriggeredReminder(`${oldDk}/${id}`);
+    clearLocalTriggeredReminder(`${toDk}/${id}`);
 
     if (oldDk !== toDk && (source.isRecurringInstance || source.parentId || /_\d{4}-\d{2}-\d{2}$/.test(String(id)))) {
       markRecurringParentExcludedDate(source.parentId || id, oldDk, multi);
@@ -4247,6 +4285,12 @@ async function handleEditFormSubmit(ev) {
     remindedAt_binyamin: null,
     remindedAt_nana: null,
     remindedAt_shared: null,
+    notifiedAt: null,
+    notifiedAt_binyamin: null,
+    notifiedAt_nana: null,
+    notifiedAt_shared: null,
+    alreadyTriggered: null,
+    notifiedForTs: null,
     recurring: data.recurring || "none",
     recurringWeekdays: data.recurring === "custom" ? customRule.weekdays : null,
     recurringMonthDays: data.recurring === "custom" ? customRule.monthDays : null,
@@ -5325,6 +5369,12 @@ function initFirebaseListeners() {
       try { renderGihariChimeSelector(); } catch {}
     }
 
+    if (settings.alertSoundType && ["notification", "ringtone", "gihari_custom"].includes(settings.alertSoundType)) {
+      state.settings.alertSoundType = settings.alertSoundType;
+      try { localStorage.setItem("bnapp_alert_sound_type", settings.alertSoundType); } catch {}
+      try { syncAlertSoundTypeUI(); } catch {}
+    }
+
     state.targets = settings.targets || state.targets;
 
     el("cityLabel").textContent = state.settings.city || "לא נבחרה";
@@ -5635,6 +5685,200 @@ function syncSoundModeButtons() {
   qsa("#soundModeSelector [data-sound-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.soundMode === mode);
   });
+}
+
+// ======================================================
+// סוג צליל התראה: צליל הודעה רגיל / צלצול טלפון / ג'יחרי הקיים
+// ======================================================
+const ALERT_SOUND_TYPE_LS_KEY = "bnapp_alert_sound_type";
+const ALERT_SOUND_TYPE_META = {
+  notification: {
+    label: "💬 צליל הודעה רגיל של הטלפון",
+    file: "./sounds/phone-notification.wav",
+    badge: "💬 צליל הודעה רגיל של הטלפון (Notification / SMS)"
+  },
+  ringtone: {
+    label: "📞 צלצול טלפון רגיל (Ringtone)",
+    file: "./sounds/phone-ringtone.wav",
+    badge: "📞 צלצול טלפון רגיל (Ringtone)"
+  },
+  gihari_custom: {
+    label: "🎙️ צלצול פתיחה + ג'יחרי",
+    file: null,
+    badge: "🎶 צלצול פתיחה + הקראת ג'יחרי"
+  }
+};
+
+function getAlertSoundType() {
+  const fromState = state.settings?.alertSoundType;
+  if (fromState && ALERT_SOUND_TYPE_META[fromState]) return fromState;
+  try {
+    const saved = localStorage.getItem(ALERT_SOUND_TYPE_LS_KEY);
+    if (saved && ALERT_SOUND_TYPE_META[saved]) return saved;
+  } catch {}
+  return "gihari_custom";
+}
+
+function pushAlertSoundTypeToNative(type) {
+  if (!hasNativeAndroidBridge()) return;
+  try {
+    if (typeof window.AndroidBridge.setAlertSoundType === "function") {
+      window.AndroidBridge.setAlertSoundType(type);
+    } else if (typeof window.AndroidBridge.setNotificationSoundType === "function") {
+      window.AndroidBridge.setNotificationSoundType(type);
+    }
+  } catch {}
+}
+
+function syncAlertSoundTypeUI() {
+  const cur = getAlertSoundType();
+  qsa("#alertSoundTypeSelector [data-alert-sound-type]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.alertSoundType === cur);
+  });
+  const chimeCard = el("gihariChimeCard");
+  if (chimeCard) {
+    chimeCard.classList.toggle("is-secondary-sound", cur !== "gihari_custom");
+  }
+  const hint = el("alertSoundTypeHint");
+  if (hint) {
+    hint.textContent =
+      cur === "notification"
+        ? "פעיל כעת: 💬 צליל הודעה רגיל (SMS / Notification) בכל התראה."
+        : cur === "ringtone"
+          ? "פעיל כעת: 📞 צלצול טלפון רגיל (Ringtone) עד להשתקה או נודניק."
+          : "פעיל כעת: 🎙️ צלצול פתיחה (8 שניות) + הקראת זמר של ג'יחרי.";
+  }
+}
+
+function playSynthPhoneFallback(type) {
+  try {
+    const ctx = getSharedAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (type === "notification") {
+      [
+        { t: 0.0, dur: 0.22, f: 783.99 },
+        { t: 0.15, dur: 0.45, f: 1046.5 }
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(n.f, now + n.t);
+        g.gain.setValueAtTime(0.001, now + n.t);
+        g.gain.linearRampToValueAtTime(0.22, now + n.t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.02);
+      });
+      setTimeout(releaseAudioFocusIfIdle, 850);
+      return;
+    }
+    if (type === "ringtone") {
+      const notes = [659.25, 783.99, 987.77, 1318.51, 987.77, 1318.51];
+      notes.forEach((f, i) => {
+        const st = now + i * 0.18;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(f, st);
+        g.gain.setValueAtTime(0.001, st);
+        g.gain.linearRampToValueAtTime(0.18, st + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, st + 0.16);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(st);
+        osc.stop(st + 0.17);
+      });
+      setTimeout(releaseAudioFocusIfIdle, 1400);
+    }
+  } catch {}
+}
+
+function playSystemToneAudio(type, { loop = false, onEnded = null } = {}) {
+  const meta = ALERT_SOUND_TYPE_META[type];
+  if (!meta || !meta.file) return false;
+
+  // אם אנחנו בתוך APK עם תמיכה בצלילי מערכת מקוריים (RingtoneManager) – ננגן את צליל המערכת האמיתי
+  if (hasNativeAndroidBridge()) {
+    try {
+      if (type === "notification" && typeof window.AndroidBridge.playSystemNotificationSound === "function") {
+        window.AndroidBridge.playSystemNotificationSound();
+        return true;
+      }
+      if (type === "ringtone" && typeof window.AndroidBridge.playSystemRingtone === "function") {
+        window.AndroidBridge.playSystemRingtone(Boolean(loop));
+        return true;
+      }
+    } catch {}
+  }
+
+  try {
+    const audio = getBgAudioPlayer();
+    audio.onended = () => {
+      if (typeof onEnded === "function") onEnded();
+      else if (!loop) releaseAudioFocusIfIdle();
+    };
+    audio.onerror = () => {
+      playSynthPhoneFallback(type);
+    };
+    audio.loop = Boolean(loop);
+    audio.src = meta.file;
+    audio.defaultPlaybackRate = 1.0;
+    audio.playbackRate = 1.0;
+    audio.volume = 0.95;
+    audio.play().catch(() => {
+      playSynthPhoneFallback(type);
+    });
+    return true;
+  } catch {
+    playSynthPhoneFallback(type);
+    return true;
+  }
+}
+
+function previewAlertSoundType(typeOverride = null) {
+  const type = typeOverride && ALERT_SOUND_TYPE_META[typeOverride] ? typeOverride : getAlertSoundType();
+  const meta = ALERT_SOUND_TYPE_META[type];
+  stopGihariVoicePreview();
+  showToast(`🔊 משמיע דוגמה: ${meta.label}`, 2600);
+  if (type === "gihari_custom") {
+    previewAlarmChime(getSelectedAlarmChimeKey());
+    return;
+  }
+  playSystemToneAudio(type, { loop: false });
+}
+
+async function setAlertSoundType(type, { preview = true } = {}) {
+  const valid = ALERT_SOUND_TYPE_META[type] ? type : "gihari_custom";
+  state.settings.alertSoundType = valid;
+  try { localStorage.setItem(ALERT_SOUND_TYPE_LS_KEY, valid); } catch {}
+  syncAlertSoundTypeUI();
+  pushAlertSoundTypeToNative(valid);
+  if (preview) previewAlertSoundType(valid);
+  try { await update(ref(db, "settings"), { alertSoundType: valid }); } catch {}
+}
+
+function initAlertSoundTypeSelector() {
+  qsa("#alertSoundTypeSelector [data-alert-sound-type]").forEach((btn) => {
+    btn.onclick = () => {
+      const t = btn.dataset.alertSoundType;
+      setAlertSoundType(t, { preview: true });
+    };
+  });
+  const prevBtn = el("btnAlertSoundTypePreview");
+  if (prevBtn) prevBtn.onclick = () => previewAlertSoundType();
+  const stopBtn = el("btnAlertSoundTypeStop");
+  if (stopBtn) {
+    stopBtn.onclick = () => {
+      stopGihariVoicePreview();
+      stopAlarmLoop();
+      showToast("⏹️ השמעת הדוגמה הופסקה", 1800);
+    };
+  }
+  syncAlertSoundTypeUI();
+  pushAlertSoundTypeToNative(getAlertSoundType());
 }
 
 function getSharedAudioCtx() {
@@ -5965,6 +6209,13 @@ function playReminderSound(chimeKeyOverride = null, maxDurationSec = 8.0) {
     } catch {}
     return;
   }
+  if (!chimeKeyOverride) {
+    const soundType = getAlertSoundType();
+    if (soundType === "notification" || soundType === "ringtone") {
+      playSystemToneAudio(soundType, { loop: false });
+      return;
+    }
+  }
   try {
     const ctx = getSharedAudioCtx();
     if (!ctx) return;
@@ -6191,6 +6442,36 @@ function startAlarmLoop(titleText = "אירוע ביומן") {
   }
 
   // מצב צלצול רגיל ("ring"):
+  // בדיקת סוג הצליל שנבחר בהגדרות:
+  // 1) "notification" -> צליל הודעה רגיל של הטלפון (קצר ונקי)
+  // 2) "ringtone" -> צלצול טלפון רגיל (חוזר עד להשתקה / נודניק)
+  // 3) "gihari_custom" -> 8 שניות צלצול פתיחה ואז ג'יחרי מדבר בקול הזמר שנבחר
+  const alertSoundType = getAlertSoundType();
+  if (alertSoundType === "notification") {
+    updateReminderStageBadge(ALERT_SOUND_TYPE_META.notification.badge);
+    try { if (navigator.vibrate) navigator.vibrate([220, 120, 220]); } catch {}
+    playSystemToneAudio("notification", {
+      loop: false,
+      onEnded: () => {
+        _isAlarmRinging = false;
+        releaseAudioFocusIfIdle();
+      }
+    });
+    return;
+  }
+
+  if (alertSoundType === "ringtone") {
+    updateReminderStageBadge(ALERT_SOUND_TYPE_META.ringtone.badge);
+    try { if (navigator.vibrate) navigator.vibrate([450, 250, 450, 250, 450]); } catch {}
+    playSystemToneAudio("ringtone", { loop: true });
+    window._alarmStepTimer = setTimeout(() => {
+      if (_isAlarmRinging && !_alarmMuted) {
+        stopAlarmLoop();
+      }
+    }, 25000);
+    return;
+  }
+
   // שלב 1: במשך 8 שניות מלאות מושמע הצלצול שנבחר בהגדרות.
   // שלב 2: רק לאחר 8 שניות, אם ההתראה לא הושתקה, ג'יחרי מתחיל לדבר בקול הזמר שנבחר!
   const speechText = getCoolGihariAlertLine(titleText);
@@ -6399,6 +6680,73 @@ async function showSystemNotification(title, body, tagKey) {
 const directReminders = {};
 const directTimeouts = {};
 let activeWakeLock = null;
+const TRIGGERED_REMINDERS_LS_KEY = "bnapp_triggered_reminders_v1";
+
+function loadTriggeredRemindersMap() {
+  try {
+    const raw = localStorage.getItem(TRIGGERED_REMINDERS_LS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const clean = {};
+    let pruned = false;
+    Object.entries(parsed).forEach(([k, v]) => {
+      const ts = Number(v?.notifiedAt || v?.remindTs || 0);
+      if (v && v.alreadyTriggered && (!ts || ts >= cutoff)) {
+        clean[k] = v;
+      } else {
+        pruned = true;
+      }
+    });
+    if (pruned) {
+      try { localStorage.setItem(TRIGGERED_REMINDERS_LS_KEY, JSON.stringify(clean)); } catch {}
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveTriggeredRemindersMap(map) {
+  try {
+    localStorage.setItem(TRIGGERED_REMINDERS_LS_KEY, JSON.stringify(map || {}));
+  } catch {}
+}
+
+function recordLocalTriggeredReminder(key, remindTs = null, notifiedAt = Date.now()) {
+  if (!key) return;
+  const map = loadTriggeredRemindersMap();
+  map[key] = {
+    alreadyTriggered: true,
+    notifiedAt: Number(notifiedAt) || Date.now(),
+    remindTs: remindTs ? Number(remindTs) : null
+  };
+  saveTriggeredRemindersMap(map);
+}
+
+function clearLocalTriggeredReminder(key) {
+  if (!key) return;
+  const map = loadTriggeredRemindersMap();
+  if (key in map) {
+    delete map[key];
+    saveTriggeredRemindersMap(map);
+  }
+}
+
+function wasLocalReminderTriggered(key, remindTs = null) {
+  if (!key) return false;
+  const map = loadTriggeredRemindersMap();
+  const entry = map[key];
+  if (!entry || !entry.alreadyTriggered) return false;
+  if (remindTs && entry.remindTs) {
+    // אם המשתמש הגדיר תזכורת חדשה במועד שונה (מעל דקה הפרש) – מאפשרים לה לקפוץ
+    if (Math.abs(Number(remindTs) - Number(entry.remindTs)) >= 60000 && Number(remindTs) > Number(entry.notifiedAt || 0)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 async function ensureWakeLockForShortReminder() {
   try {
@@ -6426,25 +6774,55 @@ function shouldRemindCurrentUser(ev) {
   return owner === currentUser;
 }
 
-function wasEventRemindedForCurrentUser(ev) {
+function wasEventRemindedForCurrentUser(ev, key = null, remindTs = null) {
+  if (key && wasLocalReminderTriggered(key, remindTs)) return true;
   if (!ev) return false;
+
+  // אם הוגדרה תזכורת עתידית חדשה שונה מ-notifiedForTs, אל תחסום אותה
+  if (remindTs && ev.notifiedForTs && Number(remindTs) - Number(ev.notifiedForTs) >= 60000 && Number(remindTs) > Number(ev.notifiedAt || 0)) {
+    return false;
+  }
+
   const currentUser = state.currentUser || "binyamin";
   const owner = ev.owner || "shared";
-  if (owner === "shared") {
-    return Boolean(ev[`remindedAt_${currentUser}`]);
+
+  if (ev[`notifiedAt_${currentUser}`] || ev[`remindedAt_${currentUser}`]) {
+    return true;
   }
-  return Boolean(ev.remindedAt || ev[`remindedAt_${currentUser}`]);
+
+  if (owner === "shared") {
+    const otherUser = currentUser === "nana" ? "binyamin" : (currentUser === "binyamin" ? "nana" : null);
+    const triggeredOnlyByOther = Boolean(
+      otherUser &&
+      !ev[`notifiedAt_${currentUser}`] &&
+      !ev[`remindedAt_${currentUser}`] &&
+      (ev[`notifiedAt_${otherUser}`] || ev[`remindedAt_${otherUser}`])
+    );
+    if (!triggeredOnlyByOther && (ev.alreadyTriggered === true || ev.notifiedAt || ev.remindedAt)) {
+      return true;
+    }
+    return false;
+  }
+
+  return Boolean(ev.alreadyTriggered === true || ev.notifiedAt || ev.remindedAt);
 }
 
-function getRemindedUpdatePayload(ev, now) {
+function getRemindedUpdatePayload(ev, now, remindTs = null) {
   const currentUser = state.currentUser || "binyamin";
   const owner = ev?.owner || "shared";
+  const base = {
+    alreadyTriggered: true,
+    notifiedAt: now,
+    notifiedForTs: remindTs ? Number(remindTs) : (ev?.reminderCustomTs || now),
+    [`notifiedAt_${currentUser}`]: now,
+    [`remindedAt_${currentUser}`]: now
+  };
   if (owner === "shared") {
-    return { [`remindedAt_${currentUser}`]: now };
+    return base;
   }
   return {
-    remindedAt: now,
-    [`remindedAt_${currentUser}`]: now
+    ...base,
+    remindedAt: now
   };
 }
 
@@ -6453,7 +6831,13 @@ function getClearRemindedPayload() {
     remindedAt: null,
     remindedAt_binyamin: null,
     remindedAt_nana: null,
-    remindedAt_shared: null
+    remindedAt_shared: null,
+    notifiedAt: null,
+    notifiedAt_binyamin: null,
+    notifiedAt_nana: null,
+    notifiedAt_shared: null,
+    alreadyTriggered: null,
+    notifiedForTs: null
   };
 }
 
@@ -6477,14 +6861,28 @@ function loadDirectRemindersFromStorage() {
     if (!raw) return;
     const parsed = JSON.parse(raw);
     const now = Date.now();
+    let dirty = false;
     Object.entries(parsed || {}).forEach(([key, rem]) => {
-      if (!rem || rem.fired) return;
-      if (!shouldRemindCurrentUser({ owner: rem.owner || "shared" })) return;
-      if (rem.targetTs > now - 30 * 60 * 1000) {
-        directReminders[key] = rem;
-        armDirectTimeout(key);
+      if (!rem || rem.fired) {
+        dirty = true;
+        return;
       }
+      if (!shouldRemindCurrentUser({ owner: rem.owner || "shared" })) return;
+      if (wasLocalReminderTriggered(key, rem.targetTs)) {
+        dirty = true;
+        return;
+      }
+      // התראה שזמנה כבר חלף לפני פתיחת האפליקציה (הופעלה בזמן אמת ב-SW / Push / Android Alarm) –
+      // מסמנים אותה כהופעלה ולא מקפיצים אותה שוב בכניסה לאפליקציה!
+      if (Number(rem.targetTs) <= APP_SESSION_OPENED_AT - 2000) {
+        recordLocalTriggeredReminder(key, rem.targetTs, Number(rem.targetTs) || now);
+        dirty = true;
+        return;
+      }
+      directReminders[key] = rem;
+      armDirectTimeout(key);
     });
+    if (dirty) saveDirectRemindersToStorage();
     renderActiveRemindersBar();
     if (hasActivePendingReminders()) {
       startBackgroundKeepAliveAudio();
@@ -6519,6 +6917,11 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
     return;
   }
 
+  // תזכורת חדשה במועד עתידי מאפסת רישום הפעלה מקומי ישן
+  if (Number(targetTs) > Date.now()) {
+    clearLocalTriggeredReminder(key);
+  }
+
   // הגדרת תזכורת חדשה מפעילה אוטומטית את מצב ההתראות אם היה כבוי
   localStorage.setItem("notificationsEnabled", "true");
 
@@ -6546,6 +6949,7 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
     startTime,
     owner,
     targetTs: Number(targetTs),
+    scheduledAt: Date.now(),
     fired: false
   };
 
@@ -6561,6 +6965,7 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
     body: `${title} • ${timeInfo}`,
     targetTs: Number(targetTs),
     soundMode: getEffectiveSoundMode(),
+    alertSoundType: typeof getAlertSoundType === "function" ? getAlertSoundType() : "gihari_custom",
     snoozeMinutes: getSnoozeMinutes()
   });
 }
@@ -6593,7 +6998,7 @@ function fireDirectReminder(key) {
   rem.fired = true;
 
   // אם המשתמש עדיין על גרסת ה-APK הישנה – נבטל את השעון הישן של ה-APK כדי שלא יפעיל את ההתראה הישנה (0.9 שניות),
-  // והאפליקציה תפעיל אוטומטית את ההתראה היוקרתית החדשה (8 שניות צלצול רגוע + חלונית עליונה עם השתק ונודניק)!
+  // והאפליקציה תפעיל אוטומטית את ההתראה היוקרתית החדשה!
   if (hasNativeAndroidBridge() && !isUpdatedNativeApk()) {
     try {
       window.AndroidBridge.cancelAlarm(key);
@@ -6609,17 +7014,24 @@ function fireDirectReminder(key) {
   saveDirectRemindersToStorage();
   renderActiveRemindersBar();
 
-  const { id, dateKey, title, startTime, owner } = rem;
+  const { id, dateKey, title, startTime, owner, targetTs } = rem;
   const cachedEv = state.cache.events?.[dateKey]?.[id];
   const effectiveEv = cachedEv || { title, startTime, owner: owner || "shared", _id: id, dateKey };
 
-  // בדיקה כפולה שהתזכורת אכן מיועדת למשתמש הפעיל במכשיר זה ושאינה מוסתרת בחג/שבת/חול המועד
-  if (id !== "test" && id !== "test-manual" && (!shouldRemindCurrentUser(effectiveEv) || shouldSuppressEventOnDate(effectiveEv, dateKey))) {
-    return;
+  // מניעת קפיצה כפולה: אם האירוע כבר בוצע או כבר הופעלה עבורו התראה במועדה – לא מקפיצים שוב!
+  if (id !== "test" && id !== "test-manual") {
+    if (cachedEv?.completed === true) return;
+    if (wasEventRemindedForCurrentUser(cachedEv, key, targetTs)) return;
+    if (!shouldRemindCurrentUser(effectiveEv) || shouldSuppressEventOnDate(effectiveEv, dateKey)) {
+      return;
+    }
   }
 
   const now = Date.now();
-  const remPayload = getRemindedUpdatePayload(effectiveEv, now);
+  if (id !== "test" && id !== "test-manual") {
+    recordLocalTriggeredReminder(key, targetTs || now, now);
+  }
+  const remPayload = getRemindedUpdatePayload(effectiveEv, now, targetTs || now);
   if (cachedEv) {
     Object.assign(cachedEv, remPayload);
   }
@@ -6635,9 +7047,48 @@ function fireDirectReminder(key) {
 }
 
 window._onSwReminderFired = (msg) => {
-  if (msg && msg.key && directReminders[msg.key]) {
-    fireDirectReminder(msg.key);
+  if (!msg || !msg.key) return;
+  const now = Date.now();
+  const key = msg.key;
+  if (directReminders[key]) {
+    fireDirectReminder(key);
+    return;
   }
+  // אם ההתראה כבר קפצה ב-Service Worker בזמן אמת – רושמים אותה כ-alreadyTriggered כדי שלא תקפוץ שוב בכניסה
+  recordLocalTriggeredReminder(key, msg.targetTs || now, msg.notifiedAt || now);
+  const parts = String(key).split("/");
+  if (parts.length === 2) {
+    const [dk, id] = parts;
+    const cachedEv = state.cache.events?.[dk]?.[id];
+    const remPayload = getRemindedUpdatePayload(cachedEv || { owner: "shared" }, msg.notifiedAt || now, msg.targetTs || now);
+    if (cachedEv) Object.assign(cachedEv, remPayload);
+    if (dk && id && id !== "test" && id !== "test-manual") {
+      update(ref(db, `events/${dk}/${id}`), remPayload).catch(() => {});
+    }
+  }
+};
+
+window._onSwFiredRemindersSync = (items) => {
+  if (!items || typeof items !== "object") return;
+  Object.entries(items).forEach(([key, info]) => {
+    if (!key || !info) return;
+    const notifiedAt = Number(info.notifiedAt || Date.now());
+    const targetTs = Number(info.targetTs || notifiedAt);
+    recordLocalTriggeredReminder(key, targetTs, notifiedAt);
+    if (directReminders[key]) {
+      cancelDirectReminder(key);
+    }
+    const parts = String(key).split("/");
+    if (parts.length === 2) {
+      const [dk, id] = parts;
+      const cachedEv = state.cache.events?.[dk]?.[id];
+      if (cachedEv && !wasEventRemindedForCurrentUser(cachedEv, null, targetTs)) {
+        const remPayload = getRemindedUpdatePayload(cachedEv, notifiedAt, targetTs);
+        Object.assign(cachedEv, remPayload);
+        update(ref(db, `events/${dk}/${id}`), remPayload).catch(() => {});
+      }
+    }
+  });
 };
 
 function formatCountdownMMSS(msRemaining) {
@@ -6818,6 +7269,7 @@ function triggerReminderAlert(item) {
 
 function checkDueReminders() {
   if (!areNotificationsEnabled()) return;
+  if (!state.eventsLoaded) return;
   const now = Date.now();
   const allEvents = state.cache.events || {};
 
@@ -6836,13 +7288,18 @@ function checkDueReminders() {
         return;
       }
 
-      if (wasEventRemindedForCurrentUser(ev)) return;
-
       const hasExplicitReminder = hasExplicitReminderSet(ev);
       if (isDefaultEvent(ev) && !hasExplicitReminder) return;
 
       const remindTs = getEventReminderTimestamp(ev, dateKey);
       if (!remindTs) return;
+
+      if (wasEventRemindedForCurrentUser(ev, key, remindTs)) {
+        if (directReminders[key]) {
+          cancelDirectReminder(key);
+        }
+        return;
+      }
 
       // אם התזכורת בעתיד הקרוב (עד 12 שעות קדימה) ועדיין לא בסרגל הספירה לאחור – נחבר אותה!
       if (remindTs > now && remindTs - now <= 12 * 60 * 60 * 1000 && hasExplicitReminder) {
@@ -6858,6 +7315,7 @@ function checkDueReminders() {
             startTime,
             owner: ev.owner || "shared",
             targetTs: remindTs,
+            scheduledAt: now,
             fired: false
           };
           saveDirectRemindersToStorage();
@@ -6881,7 +7339,24 @@ function checkDueReminders() {
       const maxWindowMs = hasExplicitReminder ? 30 * 60 * 1000 : 5 * 60 * 1000;
 
       if (now >= remindTs && now - remindTs < maxWindowMs) {
-        const remPayload = getRemindedUpdatePayload(ev, now);
+        // מניעת הקפצה כפולה בכניסה לאפליקציה:
+        // התראה שמועדה חלף לפני פתיחת האפליקציה (כבר הופעלה בזמן אמת דרך Push / SW / Android Alarm)
+        // תסומן כ-alreadyTriggered ולא תקפוץ מחדש!
+        if (remindTs < APP_SESSION_OPENED_AT - 5000) {
+          recordLocalTriggeredReminder(key, remindTs, remindTs);
+          const pastPayload = getRemindedUpdatePayload(ev, remindTs, remindTs);
+          Object.assign(ev, pastPayload);
+          if (directReminders[key]) {
+            delete directReminders[key];
+            saveDirectRemindersToStorage();
+            renderActiveRemindersBar();
+          }
+          update(ref(db, `events/${dateKey}/${id}`), pastPayload).catch(() => {});
+          return;
+        }
+
+        recordLocalTriggeredReminder(key, remindTs, now);
+        const remPayload = getRemindedUpdatePayload(ev, now, remindTs);
         Object.assign(ev, remPayload);
         if (directReminders[key]) {
           delete directReminders[key];
@@ -6930,6 +7405,7 @@ function openQuickReminderModal(task) {
     }
 
     const clearRem = getClearRemindedPayload();
+    clearLocalTriggeredReminder(`${dateKey}/${id}`);
     if (!state.cache.events[dateKey]) state.cache.events[dateKey] = {};
     if (state.cache.events[dateKey][id]) {
       Object.assign(state.cache.events[dateKey][id], fields, clearRem);
@@ -7219,60 +7695,30 @@ function gihariSuggestNow() {
   appendGihariLog(`<p>משימה הבאה: <strong>${top.title}</strong>.</p>`);
 }
 
+function showPwaUpdateBanner() {
+  const banner = el("pwaUpdateBanner");
+  if (!banner) return;
+  banner.classList.remove("hidden");
+  const btnNow = el("btnPwaUpdateNow");
+  if (btnNow) {
+    btnNow.onclick = () => {
+      banner.classList.add("hidden");
+      window.location.reload();
+    };
+  }
+  const btnDismiss = el("btnPwaUpdateDismiss");
+  if (btnDismiss) {
+    btnDismiss.onclick = () => banner.classList.add("hidden");
+  }
+}
+
 function gihariPlaceUndatedTasks() {
-  const undatedTasks = [];
-  Object.entries(state.cache.events).forEach(([dk, items]) => {
-    Object.entries(items || {}).forEach(([id, ev]) => {
-      if (ev.type !== "task") return;
-
-      
-      if (ev.dateKey && ev.dateKey !== "undated") return;
-      undatedTasks.push({ id, dateKey: dk, ...ev });
-    });
-  });
-
-  if (!undatedTasks.length) {
-    appendGihariLog("אין משימות ללא תאריך לשיבוץ. 😌");
+  if (window.BNAPPAutoArrange && typeof window.BNAPPAutoArrange.open === "function") {
+    el("gihariModal")?.classList.add("hidden");
+    window.BNAPPAutoArrange.open({ horizonDays: 14 });
     return;
   }
-
-  const today = new Date();
-  const maxDaysAhead = 14;
-
-  undatedTasks.forEach((task) => {
-    const daysToSearch =
-      task.urgency === "today" ? 0 :
-      task.urgency === "week" ? 7 :
-      task.urgency === "month" ? 14 : maxDaysAhead;
-
-    let placed = false;
-    for (let offset = 0; offset <= daysToSearch; offset++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() + offset);
-      const { freeSlots } = computeLoadAndFreeSlots(d);
-      const duration = task.duration || 30;
-
-      const suitableSlot = freeSlots.find(([start, end]) => end - start >= duration);
-      if (!suitableSlot) continue;
-
-      const startMinutes = suitableSlot[0];
-      const startH = String(Math.floor(startMinutes / 60)).padStart(2, "0");
-      const startM = String(startMinutes % 60).padStart(2, "0");
-      const endMinutes = startMinutes + duration;
-      const endH = String(Math.floor(endMinutes / 60)).padStart(2, "0");
-      const endM = String(endMinutes % 60).padStart(2, "0");
-
-      const newDk = dateKeyFromDate(d);
-      const newRef = push(ref(db, `events/${newDk}`));
-
-      set(newRef, { ...task, dateKey: newDk, startTime: `${startH}:${startM}`, endTime: `${endH}:${endM}`, _id: newRef.key });
-
-      appendGihariLog(`<strong>${task.title}</strong> שובץ ${newDk} בשעה ${startH}:${startM}.`);
-      placed = true;
-      break;
-    }
-    if (!placed) appendGihariLog(`לא נמצא חלון זמן מתאים למשימה <strong>${task.title}</strong>.`);
-  });
+  appendGihariLog("מנוע הסידור האוטומטי טוען... נסה שוב בעוד רגע.");
 }
 
 // =========================
@@ -10274,9 +10720,10 @@ if (userSel) {
   scheduleDailySummaryAlarm();
   scheduleMotzeiShabbatGoalsAlarm();
 
-  // קול ג'יחרי + צלצול התראה (בחירה בהגדרות) + תכנון שבוע ידני
+  // קול ג'יחרי + צלצול התראה + סוג צליל מערכת (בחירה בהגדרות) + תכנון שבוע ידני
   renderGihariVoiceSelector();
   renderGihariChimeSelector();
+  initAlertSoundTypeSelector();
   pushGihariVoiceToNative();
   if (el("btnStartWeeklyPlanning")) {
     el("btnStartWeeklyPlanning").onclick = () => startWeeklyPlanningFlow();
@@ -10896,7 +11343,7 @@ function findSlotInWindows(busy, windows, dur) {
   for (const [ws, we] of windows) {
     for (let m = ws; m + dur <= we; m += 15) {
       let ok = true;
-      for (let k = m; k < m + dur + 10 && k < 1440; k++) {
+      for (let k = m; k < m + dur && k < 1440; k++) {
         if (busy[k]) { ok = false; break; }
       }
       if (ok) return m;

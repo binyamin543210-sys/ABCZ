@@ -736,7 +736,14 @@
       };
       try {
         const p = f.monthPace(todayK);
-        res.pace = { level: p.level, variable_spent: Math.round(p.varSpent), variable_remaining: Math.round(p.remaining) };
+        res.pace = {
+          level: p.level,
+          variable_spent: Math.round(p.varSpent),
+          variable_remaining: Math.round(p.remaining),
+          daily_budget_cap: p.dailyBudgetCap,
+          days_within_daily_budget: p.daysWithinBudget,
+          elapsed_days: p.elapsedDays
+        };
       } catch {}
       try {
         const pend = typeof f.pendingItems === "function" ? f.pendingItems().length : 0;

@@ -1186,24 +1186,109 @@
     return { ws: ns, allowance, perPerson: allowance / 2 };
   }
 
+  const DAILY_CAP_LS_KEY = "bnapp_daily_budget_cap";
+  const FX_APPROX_ILS = { ILS: 1, USD: 3.65, EUR: 3.95 };
+
+  function getDailyBudgetCap(daysInMonth = 30) {
+    try {
+      const custom = Number(localStorage.getItem(DAILY_CAP_LS_KEY));
+      if (Number.isFinite(custom) && custom > 0) return Math.round(custom);
+    } catch {}
+    const dim = Math.max(28, Number(daysInMonth) || 30);
+    return Math.round(BUDGET.variable / dim);
+  }
+
+  function setDailyBudgetCap(amount) {
+    const n = Number(amount);
+    try {
+      if (Number.isFinite(n) && n > 0) localStorage.setItem(DAILY_CAP_LS_KEY, String(Math.round(n)));
+      else localStorage.removeItem(DAILY_CAP_LS_KEY);
+    } catch {}
+    renderAll();
+  }
+
+  function normalizeLocalDateKey(it) {
+    if (!it) return "";
+    const raw = String(it.date || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    if (it.createdAt && Number.isFinite(Number(it.createdAt))) {
+      return getIsraelDateParts(new Date(Number(it.createdAt))).date;
+    }
+    if (raw) {
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) return getIsraelDateParts(parsed).date;
+    }
+    return "";
+  }
+
+  function amountInIlsApprox(it) {
+    const amt = Number(it?.amount) || 0;
+    if (!Number.isFinite(amt) || amt <= 0) return 0;
+    const cur = String(it?.currency || "ILS").toUpperCase();
+    return amt * (FX_APPROX_ILS[cur] || 1);
+  }
+
+  function sumDailyExpensesForBudget(dateKey) {
+    let total = 0;
+    let count = 0;
+    for (const it of Object.values(state.expenses)) {
+      if (!isCounted(it) || it.autoIgnored || it.fixed) continue;
+      if (normalizeLocalDateKey(it) !== dateKey) continue;
+      const ils = amountInIlsApprox(it);
+      if (ils > 0) {
+        total += ils;
+        count += 1;
+      }
+    }
+    return { total: Math.round(total * 100) / 100, count };
+  }
+
   function monthPace(dk) {
+    const todayLocal = getIsraelDateParts().date;
     const mStart = monthStartOf(dk);
-    const dim = Number(monthEndOf(dk).slice(8, 10));
-    const dayNum = Number(String(dk).slice(8, 10));
-    const sp = sumVariable(mStart, dk);
+    const mEnd = monthEndOf(dk);
+    const dim = Number(mEnd.slice(8, 10));
+    const effectiveEnd = mStart > todayLocal ? "" : (dk < todayLocal ? dk : todayLocal);
+    const elapsedDays = effectiveEnd ? Number(effectiveEnd.slice(8, 10)) : 0;
+    const dayNum = Math.max(1, elapsedDays || Number(String(dk).slice(8, 10)));
+    const sp = effectiveEnd ? sumVariable(mStart, effectiveEnd) : { total: 0, count: 0 };
     const allowedByNow = Math.max(BUDGET.variable * (dayNum / dim), BUDGET.variable * 0.15);
     const ratio = allowedByNow > 0 ? sp.total / allowedByNow : 0;
     let level = "green";
     if (sp.total > BUDGET.variable || ratio > 1.1) level = "red";
     else if (ratio > 0.95) level = "amber";
-    let zeroDays = 0;
-    for (let i = 0; i < dayNum; i++) {
-      const k = addDaysKey(mStart, i);
-      if (sumVariable(k, k).count === 0) zeroDays += 1;
+
+    const dailyBudgetCap = getDailyBudgetCap(dim);
+    const dailyTotals = {};
+    if (effectiveEnd) {
+      for (const it of Object.values(state.expenses)) {
+        if (!isCounted(it) || it.autoIgnored || it.fixed) continue;
+        const localDay = normalizeLocalDateKey(it);
+        if (!localDay || localDay < mStart || localDay > effectiveEnd) continue;
+        dailyTotals[localDay] = (dailyTotals[localDay] || 0) + amountInIlsApprox(it);
+      }
     }
+
+    let daysWithinBudget = 0;
+    for (let i = 0; i < elapsedDays; i++) {
+      const k = addDaysKey(mStart, i);
+      const daySpent = Math.round((dailyTotals[k] || 0) * 100) / 100;
+      if (daySpent <= dailyBudgetCap) {
+        daysWithinBudget += 1;
+      }
+    }
+
     return {
-      level, ratio, dayNum, dim, zeroDays,
-      varSpent: sp.total, allowedByNow,
+      level,
+      ratio,
+      dayNum,
+      dim,
+      elapsedDays,
+      dailyBudgetCap,
+      daysWithinBudget,
+      todaySpent: effectiveEnd ? Math.round((dailyTotals[effectiveEnd] || 0) * 100) / 100 : 0,
+      varSpent: sp.total,
+      allowedByNow,
       remaining: BUDGET.variable - sp.total
     };
   }
@@ -1273,7 +1358,7 @@
       <div class="fin-budget-box">
         <div class="fin-budget-title">🎯 תקציב השבוע: <strong dir="ltr">${fmt0(info.spent.total)} / ${fmt0(info.allowance)}</strong> ${paceChipHtml(pace)}</div>
         ${rows}
-        <div class="fin-budget-note">כולל חצי מההוצאות המשותפות לכל אחד • שכ"ד לא נספר</div>
+        <div class="fin-budget-note">📅 ימים בעמידה בתקציב היומי (עד ${fmt0(pace.dailyBudgetCap)}): <strong>${pace.daysWithinBudget}/${pace.elapsedDays}</strong> • שכ"ד לא נספר</div>
         ${warnHtml}${monthWarn}
       </div>`;
   }
@@ -1286,7 +1371,7 @@
     return `
       <div class="fin2-bud-top">${paceChipHtml(p)}<span class="fin2-bud-txt"><strong dir="ltr">${fmt0(p.varSpent)}</strong> / ${fmt0(BUDGET.variable)}</span></div>
       <div class="fin2-bud-bar"><i style="width:${pct}%;background:${color};"></i><b style="inset-inline-start:${mark}%"></b></div>
-      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימי 0₪: ${p.zeroDays}</div>`;
+      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימים בעמידה בתקציב היומי (עד ${fmt0(p.dailyBudgetCap)}): <strong>${p.daysWithinBudget}/${p.elapsedDays}</strong></div>`;
   }
 
   // ---- נתונים לסיכום שבועי ----
@@ -1354,6 +1439,172 @@
   }
 
   let rvOpenState = false;
+  let rvShowAll = false;
+
+  function formatExactTimestampIsrael(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    try {
+      return new Intl.DateTimeFormat("he-IL", {
+        timeZone: "Asia/Jerusalem",
+        weekday: "short",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).format(new Date(n));
+    } catch {
+      return new Date(n).toLocaleString("he-IL");
+    }
+  }
+
+  function formatFullHebrewDate(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || "לא צוין";
+    const [y, m, d] = dateStr.split("-").map(Number);
+    try {
+      return new Intl.DateTimeFormat("he-IL", {
+        weekday: "long",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric"
+      }).format(new Date(y, m - 1, d));
+    } catch {
+      return `${d}/${m}/${y}`;
+    }
+  }
+
+  function describeSourceOrigin(sourceApp) {
+    const src = String(sourceApp || "").trim();
+    if (!src || src === "ידני") return "✍️ הזנה ידנית";
+    if (src === "קבוע") return "🔁 חיוב קבוע אוטומטי";
+    if (src === "בדיקה") return "🧪 הודעת בדיקה";
+    if (src === "התראה") return "🔔 התראת מערכת";
+    return `📱 התראה מאפליקציה (${src})`;
+  }
+
+  function openQuestionDetailModal(id, dayKeyContext = null) {
+    const exp = id ? state.expenses[id] : null;
+    const modal = el("financeQuestionDetailModal");
+    const body = el("finQDetailBody");
+    const actions = el("finQDetailActions");
+    if (!exp || !modal || !body || !actions) return;
+
+    const cat = categoryOf(exp);
+    const isAutoCat = !exp.category;
+    const statusText = exp.pending
+      ? "❓ ממתין לאישור האם מדובר בהוצאה"
+      : exp.needsReview
+        ? "🏷️ נדרש זיהוי / סיווג שם בית העסק"
+        : "✅ עסקה מאושרת";
+    const titleEl = el("finQDetailTitle");
+    const statusEl = el("finQDetailStatus");
+    if (titleEl) titleEl.textContent = `🧾 ${formatAmount(exp.amount, exp.currency)} • ${stripBidi(exp.purpose || UNKNOWN_MERCHANT)}`;
+    if (statusEl) statusEl.textContent = statusText;
+
+    const exactDate = formatFullHebrewDate(exp.date);
+    const exactTime = exp.time || (exp.createdAt ? getIsraelDateParts(new Date(exp.createdAt)).time : "לא צוינה");
+    const capturedAt = exp.createdAt ? formatExactTimestampIsrael(exp.createdAt) : "";
+    const updatedAtStr = exp.updatedAt && exp.updatedAt !== exp.createdAt ? formatExactTimestampIsrael(exp.updatedAt) : "";
+    const detailsText = stripBidi(exp.details || "").trim();
+    const rawText = stripBidi(exp.rawText || "").trim();
+
+    const rows = [
+      ["💰 סכום ומטבע", `<strong dir="ltr">${escapeHtml(formatAmount(exp.amount, exp.currency))}</strong> (${escapeHtml(exp.currency || "ILS")})`],
+      ["🏪 בית עסק / תיאור", escapeHtml(stripBidi(exp.purpose || UNKNOWN_MERCHANT))],
+      ["📅 תאריך ושעה מדויקים", `${escapeHtml(exactDate)} • 🕒 <strong dir="ltr">${escapeHtml(exactTime)}</strong>`],
+      ["👤 שייך למשתמש / משלם", `<span class="fin-badge fin-badge-owner">${escapeHtml(ownerLabel(exp.owner))}</span>`],
+      ["📡 מקור הזיהוי", escapeHtml(describeSourceOrigin(exp.sourceApp))],
+      ["🏷️ קטגוריה משוערת", `${cat.icon} ${escapeHtml(cat.label)} <small>(${isAutoCat ? "הערכה אוטומטית" : "נבחר ידנית"})</small>`]
+    ];
+    if (detailsText) rows.push(["💳 פירוט / כרטיס", escapeHtml(detailsText)]);
+    if (capturedAt) rows.push(["⏱️ זמן קליטה מדויק", `<span dir="ltr">${escapeHtml(capturedAt)}</span>`]);
+    if (updatedAtStr) rows.push(["🔄 עודכן לאחרונה", `<span dir="ltr">${escapeHtml(updatedAtStr)}</span>`]);
+    if (exp.fixed) rows.push(["📌 סוג חיוב", "הוצאה קבועה (לא נספרת בתקציב המשתנה)"]);
+
+    const extraMeta = [
+      exp.id ? `מזהה: ${exp.id}` : "",
+      exp.sig ? `תבנית: ${exp.sig}` : ""
+    ].filter(Boolean).join(" • ");
+
+    body.innerHTML = `
+      <div class="fin-qdetail-grid">
+        ${rows.map(([k, v]) => `
+          <div class="fin-qdetail-row">
+            <div class="fin-qdetail-k">${k}</div>
+            <div class="fin-qdetail-v">${v}</div>
+          </div>`).join("")}
+      </div>
+      ${rawText ? `
+        <div class="fin-qdetail-raw-wrap">
+          <div class="fin-qdetail-k">📝 טקסט המקור המלא שזוהה</div>
+          <div class="fin-raw-box fin-qdetail-raw">${escapeHtml(rawText)}</div>
+        </div>` : ""}
+      ${extraMeta ? `<div class="fin-qdetail-meta">${escapeHtml(extraMeta)}</div>` : ""}
+    `;
+
+    const initMerchant = exp.purpose && exp.purpose !== UNKNOWN_MERCHANT ? stripBidi(exp.purpose) : "";
+    actions.innerHTML = `
+      <div class="fin-qdetail-input-row">
+        <input id="finQDetailMerchantInput" class="fin-review-input" type="text" list="finMerchantList" placeholder="שם בית העסק / תיאור..." value="${escapeHtml(initMerchant)}" />
+      </div>
+      <div class="fin-qdetail-btns">
+        ${exp.pending
+          ? `<button type="button" id="btnFinQApprove" class="primary-pill small">✅ אשר כהוצאה</button>
+             <button type="button" id="btnFinQReject" class="ghost-pill small fin-del-btn">🚫 לא הוצאה</button>`
+          : `<button type="button" id="btnFinQSaveName" class="primary-pill small">💾 שמור סיווג</button>`}
+        <button type="button" id="btnFinQOpenEdit" class="ghost-pill small">✏️ עריכה מלאה</button>
+      </div>
+    `;
+
+    const refreshIfDailyOpen = () => {
+      if (dayKeyContext && typeof window.renderDailySummaryModal === "function") {
+        try { window.renderDailySummaryModal(dayKeyContext); } catch {}
+      }
+    };
+
+    const closeQ = () => modal.classList.add("hidden");
+
+    el("btnFinQApprove")?.addEventListener("click", async () => {
+      const name = (el("finQDetailMerchantInput")?.value || "").trim();
+      await saveExpense({
+        ...exp,
+        pending: false,
+        purpose: name || exp.purpose || UNKNOWN_MERCHANT,
+        needsReview: !name && (!exp.purpose || exp.purpose === UNKNOWN_MERCHANT)
+      });
+      await learnDecision("allow", exp.sig);
+      closeQ();
+      refreshIfDailyOpen();
+      notifyToast("✅ נרשם כהוצאה – ואלמד מזה להבא");
+    });
+
+    el("btnFinQReject")?.addEventListener("click", async () => {
+      await deleteExpense(id);
+      await learnDecision("ignore", exp.sig);
+      closeQ();
+      refreshIfDailyOpen();
+      notifyToast("🚫 נמחק – הודעות כאלה יתעלמו להבא");
+    });
+
+    el("btnFinQSaveName")?.addEventListener("click", async () => {
+      const name = (el("finQDetailMerchantInput")?.value || "").trim();
+      if (!name) { notifyToast("כתוב את שם בית העסק"); return; }
+      await saveExpense({ ...exp, purpose: name, needsReview: false });
+      closeQ();
+      refreshIfDailyOpen();
+      notifyToast("💾 שם בית העסק נשמר");
+    });
+
+    el("btnFinQOpenEdit")?.addEventListener("click", () => {
+      closeQ();
+      openEditModal(state.expenses[id] || exp);
+    });
+
+    modal.classList.remove("hidden");
+  }
 
   function updateMerchantDatalist() {
     const dl = el("finMerchantList");
@@ -1377,32 +1628,35 @@
     const total = pend.length + unk.length;
     if (!total) return "";
     const open = opts.open !== undefined ? opts.open : rvOpenState;
+    const effLimit = rvShowAll ? total : limit;
     const rows = [];
-    pend.slice(0, limit).forEach((it) => {
+    pend.slice(0, effLimit).forEach((it) => {
       const snippet = stripBidi(it.rawText).replace(/\s+/g, " ").slice(0, 70);
       rows.push(`
-        <div class="fin-rv2-row" data-fin-rid="${escapeHtml(it.id)}">
+        <div class="fin-rv2-row fin-rv2-clickable" data-fin-rid="${escapeHtml(it.id)}" title="לחץ לצפייה בפרטים המלאים של העסקה">
           <span class="fin-rv2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</span>
           <span class="fin-rv2-txt" title="${escapeHtml(snippet)}">${escapeHtml(snippet)}</span>
-          <span class="fin-rv2-q">הוצאה?</span>
+          <span class="fin-rv2-q">הוצאה? <span class="fin-rv2-info-ico" aria-hidden="true">ℹ️</span></span>
           <input class="fin-review-input fin-rv2-input" type="text" list="finMerchantList" placeholder="חנות" />
           <button type="button" class="fin-rv2-btn yes" data-fin-pending-yes="${escapeHtml(it.id)}" title="כן, הוצאה">✓</button>
           <button type="button" class="fin-rv2-btn no" data-fin-pending-no="${escapeHtml(it.id)}" title="פרסומת / לא הוצאה">✕</button>
         </div>`);
     });
-    unk.slice(0, Math.max(0, limit - pend.length)).forEach((it) => {
+    unk.slice(0, Math.max(0, effLimit - pend.length)).forEach((it) => {
       const det = stripBidi(it.details || it.sourceApp || "");
       rows.push(`
-        <div class="fin-rv2-row" data-fin-rid="${escapeHtml(it.id)}">
+        <div class="fin-rv2-row fin-rv2-clickable" data-fin-rid="${escapeHtml(it.id)}" title="לחץ לצפייה בפרטים המלאים של העסקה">
           <span class="fin-rv2-amt" dir="ltr">${escapeHtml(formatAmount(it.amount, it.currency))}</span>
           <span class="fin-rv2-txt" title="${escapeHtml(det)}">${escapeHtml(det)}</span>
-          <span class="fin-rv2-q">איפה?</span>
+          <span class="fin-rv2-q">איפה? <span class="fin-rv2-info-ico" aria-hidden="true">ℹ️</span></span>
           <input class="fin-review-input fin-rv2-input" type="text" list="finMerchantList" placeholder="שם החנות" />
           <button type="button" class="fin-rv2-btn yes" data-fin-name-save="${escapeHtml(it.id)}" title="שמור">✓</button>
         </div>`);
     });
-    const more = total > limit ? `<div class="fin-review-more">ועוד ${total - limit} ממתינות…</div>` : "";
-    return `<details class="fin-rv2"${open ? " open" : ""}><summary>❓ ${total} ${total === 1 ? "קנייה דורשת" : "קניות דורשות"} תשובה</summary>${rows.join("")}${more}</details>`;
+    const more = total > effLimit
+      ? `<button type="button" class="fin-review-more fin-review-more-btn" data-fin-rv-expand="1">ועוד ${total - effLimit} ממתינות… (לחץ להצגת כולן)</button>`
+      : "";
+    return `<details class="fin-rv2"${open ? " open" : ""}><summary>❓ ${total} ${total === 1 ? "קנייה דורשת" : "קניות דורשות"} תשובה <small class="fin-rv2-hint">(לחץ על שורה לפרטים מלאים)</small></summary>${rows.join("")}${more}</details>`;
   }
 
   async function handleReviewClick(e) {
@@ -2300,12 +2554,34 @@
       renderFinanceScreen();
     });
 
-    // Detail sheet (פירוט מלא / לפי נושא) – מאזין גלובלי כדי שיעבוד גם מהסטטיסטיקות וגם מהסיכום היומי
+    // Detail sheet (פירוט מלא / לפי נושא) + לחיצה על שאלה לפתיחת פרטי העסקה המלאים
     document.addEventListener("click", (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
+      if (t.closest("[data-close-fin-qdetail]")) {
+        el("financeQuestionDetailModal")?.classList.add("hidden");
+        return;
+      }
+      if (t.closest("[data-fin-rv-expand]")) {
+        rvShowAll = true;
+        rvOpenState = true;
+        renderFinanceScreen();
+        return;
+      }
       if (t.closest("[data-fin-pending-yes],[data-fin-pending-no],[data-fin-name-save]")) {
         handleReviewClick(e);
+        return;
+      }
+      if (t.closest("[data-fin-open-first-question]")) {
+        const first = pendingItems()[0] || unknownItems()[0];
+        if (first) openQuestionDetailModal(first.id);
+        return;
+      }
+      const qRow = t.closest(".fin-rv2-row[data-fin-rid]");
+      if (qRow && !t.closest("input, button, select, textarea")) {
+        const rid = qRow.dataset.finRid;
+        const dayHost = qRow.closest("[data-fin-day]");
+        if (rid) openQuestionDetailModal(rid, dayHost?.dataset.finDay || null);
         return;
       }
       const opener = t.closest("[data-fin-open]");
@@ -2477,7 +2753,11 @@
     ingestNotification,
     parsePaymentNotification,
     openEditModal,
+    openQuestionDetailModal,
     openAutoSetupModal,
+    getDailyBudgetCap,
+    setDailyBudgetCap,
+    sumDailyExpensesForBudget,
     // ממשק מלא עבור ג'יחרי (קריאה, חיפוש, הוספה, עדכון, מחיקה ומיזוג כפילויות)
     CATS,
     saveExpense,

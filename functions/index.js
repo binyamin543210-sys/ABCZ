@@ -147,7 +147,7 @@ exports.remindersTick = onSchedule(
 
         // לא שולחים אם בוצע או כבר נשלח
         if (ev.completed === true) continue;
-        if (ev.remindedAt) continue;
+        if (ev.remindedAt || ev.notifiedAt || ev.alreadyTriggered === true) continue;
 
         let remindAt = null;
 
@@ -188,7 +188,9 @@ exports.remindersTick = onSchedule(
         data: {
           title,
           body,
-          url: "./"
+          url: "./",
+          key: `${item.dateKey}/${item.id}`,
+          remindAt: String(item.remindAt || "")
         },
         android: {
           priority: "high"
@@ -214,12 +216,16 @@ exports.remindersTick = onSchedule(
 
       await sendPush(tokens, payload);
 
-      // סימון "נשלח"
+      // סימון "נשלח" כדי למנוע הקפצה חוזרת גם בעת פתיחת האפליקציה
+      const firedTs = Date.now();
       await admin
         .database()
         .ref(`events/${item.dateKey}/${item.id}`)
         .update({
-          remindedAt: Date.now()
+          remindedAt: firedTs,
+          notifiedAt: firedTs,
+          alreadyTriggered: true,
+          notifiedForTs: item.remindAt || firedTs
         });
     }
   }

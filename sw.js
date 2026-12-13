@@ -11,10 +11,47 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-13-0-travel-planner';
+const CACHE_NAME = 'bnapp-v4-14-0-smart-upgrades';
+const FIRED_REMINDERS_CACHE = 'bnapp-fired-reminders-v1';
+const FIRED_REMINDERS_URL = '/__bnapp_fired_reminders__.json';
 const swTimers = new Map();
 const firedKeys = new Set();
 let swSnoozeMinutes = 10;
+
+async function readSwFiredReminders() {
+  try {
+    const cache = await caches.open(FIRED_REMINDERS_CACHE);
+    const resp = await cache.match(FIRED_REMINDERS_URL);
+    if (!resp) return {};
+    const parsed = await resp.json();
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function persistSwFiredReminder(key, targetTs = null) {
+  if (!key) return;
+  try {
+    const map = await readSwFiredReminders();
+    const now = Date.now();
+    const cutoff = now - 14 * 24 * 60 * 60 * 1000;
+    const clean = {};
+    for (const [k, v] of Object.entries(map)) {
+      if (v && Number(v.notifiedAt || 0) >= cutoff) clean[k] = v;
+    }
+    clean[key] = {
+      alreadyTriggered: true,
+      notifiedAt: now,
+      targetTs: targetTs ? Number(targetTs) : now
+    };
+    const cache = await caches.open(FIRED_REMINDERS_CACHE);
+    await cache.put(
+      FIRED_REMINDERS_URL,
+      new Response(JSON.stringify(clean), { headers: { 'Content-Type': 'application/json' } })
+    );
+  } catch {}
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -25,6 +62,9 @@ self.addEventListener('install', (event) => {
         './singersProfiles.js',
         './finance.js',
         './weeklySummary.js',
+        './taskAutoArrange.js',
+        './sounds/phone-notification.wav',
+        './sounds/phone-ringtone.wav',
         './favicon.ico',
         './icon-192.png',
         './icon-512.png'
@@ -36,7 +76,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)));
+    await Promise.all(
+      keys
+        .filter((k) => k !== CACHE_NAME && k !== FIRED_REMINDERS_CACHE)
+        .map((k) => caches.delete(k))
+    );
     await self.clients.claim();
   })());
 });
@@ -55,6 +99,9 @@ self.addEventListener('fetch', (event) => {
     url.includes('travel.js') ||
     url.includes('statsTopics.js') ||
     url.includes('laundryPlanner.js') ||
+    url.includes('taskAutoArrange.js') ||
+    url.includes('finance.js') ||
+    url.includes('weeklySummary.js') ||
     url.includes('styles.css') ||
     url.includes('theme.css') ||
     url.includes('gihari') ||
@@ -118,6 +165,10 @@ async function showSwReminderNotification(key, title, body, soundMode = 'ring', 
     });
   } catch (e) {}
 
+  if (key) {
+    await persistSwFiredReminder(key, Date.now());
+  }
+
   try {
     const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windowClients) {
@@ -125,7 +176,8 @@ async function showSwReminderNotification(key, title, body, soundMode = 'ring', 
         type: 'SW_REMINDER_FIRED',
         key,
         title: notifTitle,
-        body: notifBody
+        body: notifBody,
+        notifiedAt: Date.now()
       });
     }
   } catch (e) {}
@@ -164,6 +216,16 @@ function scheduleSwReminderInternal(key, title, body, targetTs, soundMode = 'rin
 self.addEventListener('message', (event) => {
   const msg = event.data;
   if (!msg || !msg.type) return;
+
+  if (msg.type === 'GET_SW_FIRED_REMINDERS') {
+    event.waitUntil((async () => {
+      const items = await readSwFiredReminders();
+      if (event.source && typeof event.source.postMessage === 'function') {
+        event.source.postMessage({ type: 'SW_FIRED_REMINDERS_SYNC', items });
+      }
+    })());
+    return;
+  }
 
   if (msg.type === 'SET_SNOOZE_MINUTES') {
     const m = Number(msg.snoozeMinutes);
@@ -214,16 +276,19 @@ self.addEventListener("push", (event) => {
   const body = notif.body || d.body || data.body || "?? ?????? ????";
   const snoozeMins = Number(d.snoozeMinutes || swSnoozeMinutes || 10);
 
-  event.waitUntil(
-    self.registration.showNotification(title, {
+  event.waitUntil((async () => {
+    if (d.key) {
+      await persistSwFiredReminder(d.key, d.remindAt ? Number(d.remindAt) : Date.now());
+    }
+    await self.registration.showNotification(title, {
       body,
       icon: "./icon-192.png",
       badge: "./icon-192.png",
       vibrate: [400, 150, 400, 150, 600],
       requireInteraction: true,
       actions: [
-        { action: 'mute', title: '?? ????' },
-        { action: 'snooze', title: `?? ?????? (${snoozeMins} ???)` }
+        { action: 'mute', title: '🔇 השתק' },
+        { action: 'snooze', title: `😴 נודניק (${snoozeMins} דק׳)` }
       ],
       data: {
         url: d.url || data.url || "./",
@@ -232,8 +297,8 @@ self.addEventListener("push", (event) => {
         body,
         snoozeMinutes: snoozeMins
       }
-    })
-  );
+    });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {

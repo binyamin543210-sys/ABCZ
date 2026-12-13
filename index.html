@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V3.5.2</title>
+  <title>BNAPP V4.14</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue45" />
-  <link rel="stylesheet" href="theme.css?v=blue45" />
+  <link rel="stylesheet" href="styles.css?v=blue46" />
+  <link rel="stylesheet" href="theme.css?v=blue46" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -31,21 +31,28 @@
 
   
   <!-- Singers Profiles + App -->
-  <script defer src="singersProfiles.js?v=blue43"></script>
-  <script defer src="travel.js?v=trv1"></script>
-  <script defer src="app.js?v=blue43"></script>
-  <script defer src="statsTopics.js?v=blue43"></script>
-  <script defer src="finance.js?v=blue45"></script>
-  <script defer src="weeklySummary.js?v=blue43"></script>
-  <script defer src="laundryPlanner.js?v=blue43"></script>
-  <script defer src="gihariTools.js?v=ai7"></script>
-  <script defer src="gihariAgent.js?v=ai7"></script>
-  <script defer src="gihariUI.js?v=ai7"></script>
+  <script defer src="singersProfiles.js?v=blue46"></script>
+  <script defer src="travel.js?v=trv2"></script>
+  <script defer src="app.js?v=blue46"></script>
+  <script defer src="statsTopics.js?v=blue46"></script>
+  <script defer src="finance.js?v=blue46"></script>
+  <script defer src="weeklySummary.js?v=blue46"></script>
+  <script defer src="laundryPlanner.js?v=blue46"></script>
+  <script defer src="taskAutoArrange.js?v=blue46"></script>
+  <script defer src="gihariTools.js?v=ai8"></script>
+  <script defer src="gihariAgent.js?v=ai8"></script>
+  <script defer src="gihariUI.js?v=ai8"></script>
 </head>
 
 <body>
   <!-- Toast -->
   <div id="toast" class="toast hidden">בוצע</div>
+  <!-- PWA New Version Banner -->
+  <div id="pwaUpdateBanner" class="pwa-update-banner hidden" dir="rtl">
+    <span>🚀 גרסה חדשה של BNAPP זמינה!</span>
+    <button id="btnPwaUpdateNow" type="button" class="primary-pill small">רענן עכשיו</button>
+    <button id="btnPwaUpdateDismiss" type="button" class="icon-btn" aria-label="סגור">✕</button>
+  </div>
   <!-- חלונית התראה עליונה יוקרתית בסגנון שעון מעורר -->
   <div id="luxuryTopAlarmBanner" class="luxury-top-alarm-banner hidden" dir="rtl">
     <div class="lux-alarm-top-row">
@@ -155,6 +162,7 @@
             <button type="button" data-owner-filter="shared" class="owner-filter-btn">משותף 👥</button>
           </div>
           <div class="tasks-header-actions">
+            <button id="btnTasksAutoArrange" type="button" class="ghost-pill small auto-arrange-btn">✨ סידור אוטומטי</button>
             <button id="btnRolloverMissedTasks" type="button" class="ghost-pill small rollover-btn hidden">⏭️ העבר מאתמול להיום</button>
             <button id="btnAddTask" class="primary-pill small">+ משימה / אירוע</button>
           </div>
@@ -319,7 +327,7 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.5)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.14)</span>
             </div>
             <div class="widget-showcase-sub">
               לחץ על הכפתור למטה כדי למשוך מיד את כל העדכונים החדשים (צבעי שישי/שבת/חגים/חול המועד, חוקי משימות חג, קולות הזמרים של ג'יחרי ו-12 צלצולי הפתיחה) ולנקות מטמון ישן:
@@ -432,7 +440,7 @@
           <div class="setting-row notif-card">
             <div class="notif-title"><span class="setting-icon">🔔</span><span class="setting-label">התראות ומצב צליל</span></div>
             <div class="notif-grid" id="soundModeSelector" style="margin-bottom:6px;">
-              <button id="btnSoundModeRing" type="button" class="ghost-pill active" data-sound-mode="ring">🔊 צלצול + ג'יחרי</button>
+              <button id="btnSoundModeRing" type="button" class="ghost-pill active" data-sound-mode="ring">🔊 צלצול פעיל</button>
               <button id="btnSoundModeVibrate" type="button" class="ghost-pill" data-sound-mode="vibrate">📳 רטט בלבד</button>
               <button id="btnSoundModeSilent" type="button" class="ghost-pill" data-sound-mode="silent">🔕 שקט (ללא התראה)</button>
             </div>
@@ -441,6 +449,29 @@
               <button id="btnTestNotificationNow" type="button" class="ghost-pill">🔊 בדיקה</button>
               <button id="btnDisableNotifications" class="ghost-pill">🔕 כבה</button>
             </div>
+          </div>
+
+          <div class="setting-row notif-card alert-sound-type-card" id="alertSoundTypeCard">
+            <div class="notif-title"><span class="setting-icon">🎵</span><span class="setting-label">בחירת סוג צליל התראה</span></div>
+            <div class="alert-sound-type-grid" id="alertSoundTypeSelector">
+              <button type="button" class="voice-preset-btn alert-sound-opt" data-alert-sound-type="notification">
+                <span class="vp-label">💬 צליל הודעה רגיל של הטלפון</span>
+                <span class="vp-desc">צליל הודעה / SMS קצר ונקי (Notification)</span>
+              </button>
+              <button type="button" class="voice-preset-btn alert-sound-opt" data-alert-sound-type="ringtone">
+                <span class="vp-label">📞 צלצול טלפון רגיל (Ringtone)</span>
+                <span class="vp-desc">צלצול טלפון קלאסי עד להשתקה או נודניק</span>
+              </button>
+              <button type="button" class="voice-preset-btn alert-sound-opt active" data-alert-sound-type="gihari_custom">
+                <span class="vp-label">🎙️ צלצול פתיחה + ג'יחרי (הקיים)</span>
+                <span class="vp-desc">8 שניות צלצול מותאם אישית + הקראת זמר</span>
+              </button>
+            </div>
+            <div class="notif-grid" style="margin-top:6px; grid-template-columns: 1fr 1fr;">
+              <button id="btnAlertSoundTypePreview" type="button" class="primary-pill">▶️ השמע דוגמה</button>
+              <button id="btnAlertSoundTypeStop" type="button" class="ghost-pill">⏹️ עצור</button>
+            </div>
+            <div id="alertSoundTypeHint" class="widget-showcase-sub">לחיצה על כל אפשרות בוחרת אותה, שומרת אוטומטית ומשמיעה דוגמה חיה.</div>
           </div>
 
           <div class="setting-row notif-card gihari-chime-card" id="gihariChimeCard">
@@ -595,6 +626,7 @@
 
       <div class="task-actions day-modal-actions">
         <button id="btnAddFromDay" class="primary-pill">+ הוסף</button>
+        <button id="btnDayAutoArrange" type="button" class="ghost-pill small auto-arrange-btn" title="סידור אוטומטי של משימות עם אישור פרטני">✨ סדר משימות</button>
         <button id="btnDayStatusVacation" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום חופש">🏖️ חופש</button>
         <button id="btnDayStatusSick" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום מחלה">🤒 מחלה</button>
         <button id="btnDayRollover" type="button" class="ghost-pill small rollover-btn hidden">⏭️ העבר שלא בוצעו</button>
@@ -1173,6 +1205,29 @@
   </div>
 </div>
 
+<!-- SMART AUTO-ARRANGE TASKS MODAL (סידור אוטומטי עם אישור פרטני לכל משימה) -->
+<div id="autoArrangeModal" class="modal hidden">
+  <div class="modal-backdrop" data-close-auto-arrange></div>
+  <div class="modal-content aa-modal">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">✨ סידור אוטומטי חכם של משימות</div>
+        <div id="autoArrangeSub" class="modal-subtitle">בחר אילו שינויים לאשר או לדחות – שום משימה לא תשתנה בלי אישור.</div>
+      </div>
+      <button type="button" class="icon-btn" data-close-auto-arrange>✕</button>
+    </div>
+    <div class="aa-bulk-row">
+      <button id="btnAutoArrangeApproveAll" type="button" class="ghost-pill small">✅ אשר הכל</button>
+      <button id="btnAutoArrangeRejectAll" type="button" class="ghost-pill small">✕ דחה הכל</button>
+    </div>
+    <div id="autoArrangeList" class="aa-list"></div>
+    <div class="aa-footer">
+      <button id="btnAutoArrangeSaveApproved" type="button" class="primary-pill full-width" disabled>💾 בחר משימות לאישור כדי לשמור</button>
+      <button type="button" class="ghost-pill full-width" data-close-auto-arrange>ביטול</button>
+    </div>
+  </div>
+</div>
+
 <!-- FREE TIME SUGGESTIONS (weekly planning) -->
 <div id="freeTimeSuggestModal" class="modal hidden">
   <div class="modal-backdrop" data-close-freetime></div>
@@ -1310,6 +1365,22 @@
         <button type="button" data-fin-det-owner="shared" class="owner-filter-btn">משותף</button>
       </div>
       <div id="finDetailList" class="fin-detail-list"></div>
+    </div>
+  </div>
+
+  <!-- FINANCE QUESTION DETAIL MODAL (פרטים מלאים על קנייה דורשת אישור/סיווג) -->
+  <div id="financeQuestionDetailModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-fin-qdetail></div>
+    <div class="modal-content fin-qdetail-modal">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="finQDetailTitle">🧾 פרטי עסקה מלאים</div>
+          <div class="modal-subtitle" id="finQDetailStatus"></div>
+        </div>
+        <button type="button" class="icon-btn" data-close-fin-qdetail>✕</button>
+      </div>
+      <div id="finQDetailBody" class="fin-qdetail-body"></div>
+      <div id="finQDetailActions" class="fin-qdetail-actions"></div>
     </div>
   </div>
 
