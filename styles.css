@@ -3513,6 +3513,45 @@ body.dark .aa-status-pill.wait { color: #fbbf24; }
 }
 .aa-footer button:disabled { opacity: 0.5; cursor: not-allowed; }
 .aa-empty { text-align: center; padding: 24px 12px; color: var(--text-soft); }
+
+/* conflict resolver additions */
+.aa-bulk-row { flex-wrap: wrap; }
+.aa-bulk-row button { flex: 1 1 44%; }
+.aa-bulk-row button.active { background: linear-gradient(135deg, #0ea5e9, #6366f1) !important; color: #fff !important; border-color: transparent !important; }
+.aa-kind { font-size: 0.7rem; font-weight: 800; color: var(--text-soft); }
+.aa-pair { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 10px; background: rgba(148, 163, 184, 0.12); }
+.aa-pair-row { font-size: 0.8rem; line-height: 1.4; word-break: break-word; }
+.aa-pair-vs { font-size: 0.7rem; font-weight: 800; color: #dc2626; text-align: center; }
+.aa-own { font-size: 0.66rem; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: rgba(100, 116, 139, 0.2); }
+.aa-own-nana { background: rgba(244, 114, 182, 0.25); }
+.aa-own-binyamin { background: rgba(56, 189, 248, 0.25); }
+.aa-own-shared { background: rgba(251, 191, 36, 0.28); }
+.aa-when { font-size: 0.72rem; color: var(--text-soft); white-space: nowrap; }
+.aa-q { font-size: 0.8rem; font-weight: 800; color: #b45309; }
+body.dark .aa-q { color: #fbbf24; }
+.aa-pick-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.aa-pick { flex: 1 1 45%; min-width: 0; border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text); padding: 6px 8px; font-family: inherit; font-size: 0.74rem; font-weight: 800; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aa-pick.active { background: #0ea5e9; color: #fff; border-color: transparent; }
+.aa-pick:disabled { opacity: 0.4; cursor: not-allowed; }
+.aa-slot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.aa-slot-lbl { font-size: 0.78rem; font-weight: 800; }
+.aa-inp { padding: 4px 8px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text); font-family: inherit; font-size: 0.8rem; }
+.aa-slot-end { font-size: 0.74rem; color: var(--text-soft); }
+.aa-warn { font-size: 0.76rem; font-weight: 700; color: #b45309; }
+body.dark .aa-warn { color: #fbbf24; }
+.aa-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .aa-empty-ico { font-size: 2rem; margin-bottom: 6px; }
 .aa-empty-title { font-weight: 800; font-size: 0.95rem; color: var(--text); }
 .aa-empty-sub { font-size: 0.8rem; margin-top: 4px; }
+
+
+/* 🛡️ תורן (בנימין) */
+#btnDayStatusDuty.hidden { display: none !important; }
+#btnDayStatusDuty.active {
+  background: linear-gradient(135deg, #7c3aed, #4f46e5) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.4);
+}
+.day-status-pill-duty { color: #5b21b6 !important; font-weight: 800 !important; }
+body.dark .day-status-pill-duty { color: #c4b5fd !important; }

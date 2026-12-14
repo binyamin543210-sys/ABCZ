@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V4.14</title>
+  <title>BNAPP V4.15</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alef:wght@400;700&family=Amatic+SC:wght@400;700&family=Assistant:wght@400;600;700;800&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Heebo:wght@400;500;700;800&family=Miriam+Libre:wght@400;700&family=Rubik:wght@400;500;700;800&family=Secular+One&family=Suez+One&family=Varela+Round&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=blue46" />
-  <link rel="stylesheet" href="theme.css?v=blue46" />
+  <link rel="stylesheet" href="styles.css?v=blue47" />
+  <link rel="stylesheet" href="theme.css?v=blue47" />
   <link rel="icon" href="favicon.ico" />
 
   <!-- Chart.js -->
@@ -33,12 +33,12 @@
   <!-- Singers Profiles + App -->
   <script defer src="singersProfiles.js?v=blue46"></script>
   <script defer src="travel.js?v=trv2"></script>
-  <script defer src="app.js?v=blue46"></script>
+  <script defer src="app.js?v=blue47"></script>
   <script defer src="statsTopics.js?v=blue46"></script>
   <script defer src="finance.js?v=blue46"></script>
   <script defer src="weeklySummary.js?v=blue46"></script>
   <script defer src="laundryPlanner.js?v=blue46"></script>
-  <script defer src="taskAutoArrange.js?v=blue46"></script>
+  <script defer src="taskAutoArrange.js?v=blue47"></script>
   <script defer src="gihariTools.js?v=ai8"></script>
   <script defer src="gihariAgent.js?v=ai8"></script>
   <script defer src="gihariUI.js?v=ai8"></script>
@@ -327,7 +327,7 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.14)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.15)</span>
             </div>
             <div class="widget-showcase-sub">
               לחץ על הכפתור למטה כדי למשוך מיד את כל העדכונים החדשים (צבעי שישי/שבת/חגים/חול המועד, חוקי משימות חג, קולות הזמרים של ג'יחרי ו-12 צלצולי הפתיחה) ולנקות מטמון ישן:
@@ -629,6 +629,7 @@
         <button id="btnDayAutoArrange" type="button" class="ghost-pill small auto-arrange-btn" title="סידור אוטומטי של משימות עם אישור פרטני">✨ סדר משימות</button>
         <button id="btnDayStatusVacation" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום חופש">🏖️ חופש</button>
         <button id="btnDayStatusSick" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום מחלה">🤒 מחלה</button>
+        <button id="btnDayStatusDuty" type="button" class="ghost-pill small day-status-toggle-btn hidden" title="סמן/בטל תורנות (בנימין)">🛡️ תורן</button>
         <button id="btnDayRollover" type="button" class="ghost-pill small rollover-btn hidden">⏭️ העבר שלא בוצעו</button>
         <button id="btnToggleDayWeather" class="ghost-pill small">מזג אוויר</button>
       </div>
@@ -1217,6 +1218,8 @@
       <button type="button" class="icon-btn" data-close-auto-arrange>✕</button>
     </div>
     <div class="aa-bulk-row">
+      <button id="aaScopeMine" type="button" class="ghost-pill small active">👤 שלי + משותף</button>
+      <button id="aaScopeAll" type="button" class="ghost-pill small">👥 הכל (כולל ננה)</button>
       <button id="btnAutoArrangeApproveAll" type="button" class="ghost-pill small">✅ אשר הכל</button>
       <button id="btnAutoArrangeRejectAll" type="button" class="ghost-pill small">✕ דחה הכל</button>
     </div>

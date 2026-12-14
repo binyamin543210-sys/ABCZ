@@ -15,7 +15,7 @@ function isUpdatedNativeApk() {
 const APP_SESSION_OPENED_AT = Date.now();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue46").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue47").then((reg) => {
     try { reg.update(); } catch (e) {}
     try {
       reg.addEventListener("updatefound", () => {
@@ -684,9 +684,25 @@ function getBaseDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
   ];
 }
 
-// האם יש לבנימין אירוע/משימה "תורן" (תורנות) בתאריך הזה – אז המקלחת שלו עוברת ל-22:00
+// ===== סימון "🛡️ תורן" ליום (של בנימין בלבד) – דגל עצמאי, לא משנה חופש/מחלה =====
+// נשמר מקומית (bnapp_duty_days) ובענן settings/dutyDays/{dateKey} = true
+function getSavedDutyDays() {
+  let local = {};
+  try {
+    const raw = localStorage.getItem("bnapp_duty_days");
+    if (raw) local = JSON.parse(raw) || {};
+  } catch {}
+  return { ...local, ...(state?.settings?.dutyDays || {}) };
+}
+
+function hasDutyFlagOnDate(dk) {
+  try { return !!getSavedDutyDays()[dk]; } catch { return false; }
+}
+
+// האם יש לבנימין תורנות בתאריך הזה: סימון יומי, או אירוע/משימה בשם "תורן/תורנות" – אז המקלחת שלו עוברת ל-22:00
 function hasBinyaminDutyOnDate(dk) {
   try {
+    if (hasDutyFlagOnDate(dk)) return true;
     const dayObj = state?.cache?.events?.[dk];
     if (!dayObj) return false;
     return Object.entries(dayObj).some(([id, ev]) => {
@@ -1315,6 +1331,35 @@ async function setDayStatus(dateKey, statusType) {
     await set(ref(db, `settings/dayStatuses/${dateKey}`), norm && Object.keys(norm).length ? norm : null);
   } catch (e) {
     console.warn("Failed saving dayStatus to Firebase", e);
+  }
+}
+
+// סימון/ביטול תורנות (של בנימין) ליום מסוים
+async function toggleDutyDay(dateKey) {
+  if (!dateKey || dateKey === "undated") return;
+  const all = { ...getSavedDutyDays() };
+  const next = !all[dateKey];
+  if (next) all[dateKey] = true;
+  else delete all[dateKey];
+
+  state.settings.dutyDays = all;
+  try { localStorage.setItem("bnapp_duty_days", JSON.stringify(all)); } catch {}
+
+  const dObj = parseDateKey(dateKey);
+  try { await ensureDefaultDayEvents(dObj); } catch (e) { console.warn("duty: ensureDefaultDayEvents", e); }
+
+  renderCalendar();
+  if (!el("dayModal")?.classList.contains("hidden") && state.ui.openDayKey === dateKey) {
+    refreshDayModalStatusUI(dObj);
+    renderDayEvents(dateKey);
+  }
+  try { updateStats(); } catch {}
+  showToast(next ? "🛡️ היום סומן כתורנות (בנימין) – המקלחת עברה ל-22:00" : "🛡️ סימון התורנות בוטל", 3200);
+
+  try {
+    await set(ref(db, `settings/dutyDays/${dateKey}`), next ? true : null);
+  } catch (e) {
+    console.warn("Failed saving dutyDay to Firebase", e);
   }
 }
 
@@ -2458,6 +2503,13 @@ const totalCells = Math.ceil((startDay + daysInMonth) / 7) * 7;
       cell.appendChild(statusEl);
     });
 
+    if (hasDutyFlagOnDate(dateKey)) {
+      const dutyEl = document.createElement("div");
+      dutyEl.className = "day-holiday day-status-pill-duty";
+      dutyEl.textContent = state.currentUser === "nana" ? "🛡️ תורן (בנימין)" : "🛡️ תורן";
+      cell.appendChild(dutyEl);
+    }
+
     const pointsRow = document.createElement("div");
     pointsRow.className = "day-points";
 
@@ -3483,6 +3535,16 @@ function refreshDayModalStatusUI(date) {
     btnSick.textContent = ownStatus === "sick" ? "🤒 מחלה ✓" : "🤒 מחלה";
     btnSick.title = `הגדר/בטל יום מחלה (${ownerLbl})`;
     btnSick.onclick = () => setDayStatus(dateKey, "sick");
+  }
+  // 🛡️ תורן – רק עבור בנימין (במצב שבו הכתיבה היא של בנימין)
+  const btnDuty = el("btnDayStatusDuty");
+  if (btnDuty) {
+    const dutyOn = hasDutyFlagOnDate(dateKey);
+    btnDuty.classList.toggle("hidden", writeOwner !== "binyamin");
+    btnDuty.classList.toggle("active", dutyOn);
+    btnDuty.textContent = dutyOn ? "🛡️ תורן ✓" : "🛡️ תורן";
+    btnDuty.title = "סמן/בטל תורנות (בנימין) – המקלחת עוברת ל-22:00";
+    btnDuty.onclick = () => toggleDutyDay(dateKey);
   }
 
   const badgeEl = el("dayModalHolidayBadge");
@@ -5327,6 +5389,19 @@ function initFirebaseListeners() {
         localStorage.setItem("bnapp_special_events", JSON.stringify(settings.specialEvents));
       } catch {}
       renderSpecialCountdownsBar();
+    }
+    if (settings.dutyDays && typeof settings.dutyDays === "object") {
+      state.settings.dutyDays = settings.dutyDays;
+      try { localStorage.setItem("bnapp_duty_days", JSON.stringify(settings.dutyDays)); } catch {}
+      try { renderCalendar(); } catch {}
+      if (!el("dayModal")?.classList.contains("hidden") && state.ui.openDayKey) {
+        try { refreshDayModalStatusUI(parseDateKey(state.ui.openDayKey)); } catch {}
+      }
+    } else if (state.settings.dutyDays && Object.keys(state.settings.dutyDays).length) {
+      // כל סימוני התורנות נמחקו בענן
+      state.settings.dutyDays = {};
+      try { localStorage.removeItem("bnapp_duty_days"); } catch {}
+      try { renderCalendar(); } catch {}
     }
     if (settings.dayStatuses && typeof settings.dayStatuses === "object") {
       state.settings.dayStatuses = settings.dayStatuses;
