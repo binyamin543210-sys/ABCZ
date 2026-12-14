@@ -24,7 +24,7 @@ public class AlarmPopupActivity extends Activity {
     private String alarmKey = "alarm";
     private String alarmTitle = "תזכורת ביומן";
     private String alarmBody = "";
-    private String soundType = AlarmService.SOUND_TYPE_GIHARI;
+    private String soundType = AlarmService.SOUND_TYPE_NOTIFICATION;
     private Handler handler;
 
     private final BroadcastReceiver stopReceiver = new BroadcastReceiver() {
@@ -99,7 +99,7 @@ public class AlarmPopupActivity extends Activity {
     private void bindIntent(Intent intent) {
         SharedPreferences prefs = getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE);
         soundType = AlarmService.normalizeSoundType(
-            prefs.getString("alert_sound_type", AlarmService.SOUND_TYPE_GIHARI)
+            prefs.getString("alert_sound_type", AlarmService.SOUND_TYPE_NOTIFICATION)
         );
 
         if (intent != null) {

@@ -48,11 +48,11 @@ public class AlarmService extends Service {
     private boolean ttsReady = false;
 
     public static String normalizeSoundType(String raw) {
-        if (raw == null) return SOUND_TYPE_GIHARI;
+        if (raw == null) return SOUND_TYPE_NOTIFICATION;
         String clean = raw.trim().toLowerCase(Locale.ROOT);
-        if (SOUND_TYPE_NOTIFICATION.equals(clean)) return SOUND_TYPE_NOTIFICATION;
+        if (SOUND_TYPE_GIHARI.equals(clean)) return SOUND_TYPE_GIHARI;
         if (SOUND_TYPE_RINGTONE.equals(clean)) return SOUND_TYPE_RINGTONE;
-        return SOUND_TYPE_GIHARI;
+        return SOUND_TYPE_NOTIFICATION;
     }
 
     public static synchronized void stopPreviewSound() {
@@ -164,9 +164,8 @@ public class AlarmService extends Service {
         }
     }
 
-    public static void stopService(Context context) {
+    public static void stopServiceOnly(Context context) {
         if (context == null) return;
-        stopPreviewSound();
         try {
             Intent stopBroadcast = new Intent(ACTION_ALARM_STOPPED);
             stopBroadcast.setPackage(context.getPackageName());
@@ -185,6 +184,12 @@ public class AlarmService extends Service {
             context.stopService(svc);
         } catch (Exception ignored) {
         }
+    }
+
+    public static void stopService(Context context) {
+        if (context == null) return;
+        stopPreviewSound();
+        stopServiceOnly(context);
     }
 
     @Override
@@ -249,7 +254,11 @@ public class AlarmService extends Service {
         int snoozeMins = prefs.getInt("snooze_minutes", 10);
         if (snoozeMins <= 0) snoozeMins = 10;
 
-        String soundType = normalizeSoundType(prefs.getString("alert_sound_type", SOUND_TYPE_GIHARI));
+        String prefSoundType = prefs.getString("alert_sound_type", SOUND_TYPE_NOTIFICATION);
+        String intentSoundType = intent != null ? intent.getStringExtra("sound_type") : null;
+        String soundType = (intentSoundType != null && !intentSoundType.trim().isEmpty())
+            ? normalizeSoundType(intentSoundType)
+            : normalizeSoundType(prefSoundType);
 
         String rawKey = intent != null ? intent.getStringExtra("key") : null;
         String rawTitle = intent != null ? intent.getStringExtra("title") : null;

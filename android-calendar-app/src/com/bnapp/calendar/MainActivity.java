@@ -106,6 +106,31 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (view == null) return;
+                try {
+                    view.evaluateJavascript(
+                        "(function(){try{return localStorage.getItem('bnapp_alert_sound_type')||'';}catch(e){return '';}})()",
+                        val -> {
+                            try {
+                                if (val == null) return;
+                                String clean = val.replace("\"", "").trim();
+                                if ("notification".equals(clean) || "ringtone".equals(clean) || "gihari_custom".equals(clean)) {
+                                    getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putString("alert_sound_type", clean)
+                                        .commit();
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    );
+                } catch (Exception ignored) {
+                }
+            }
         });
 
         boolean openAddTask = getIntent() != null && getIntent().getBooleanExtra("open_add_task", false);
@@ -183,7 +208,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public int getNativeVersionCode() {
-            return 41;
+            return 42;
+        }
+
+        @JavascriptInterface
+        public String getNativeVersionName() {
+            return "4.0.1";
         }
 
         @JavascriptInterface
@@ -202,7 +232,7 @@ public class MainActivity extends Activity {
             context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
                 .edit()
                 .putString("alert_sound_type", normalized)
-                .apply();
+                .commit();
         }
 
         @JavascriptInterface
@@ -213,7 +243,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getAlertSoundType() {
             String saved = context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
-                .getString("alert_sound_type", AlarmService.SOUND_TYPE_GIHARI);
+                .getString("alert_sound_type", AlarmService.SOUND_TYPE_NOTIFICATION);
             return AlarmService.normalizeSoundType(saved);
         }
 
@@ -277,6 +307,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void scheduleAlarmWithType(String key, String title, String body, long targetTs, String soundType) {
+            String normalized = AlarmService.normalizeSoundType(soundType);
+            context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("alert_sound_type", normalized)
+                .commit();
+            AlarmReceiver.scheduleExactAlarm(context, key, title, body, targetTs, normalized);
+        }
+
+        @JavascriptInterface
         public void cancelAlarm(String key) {
             AlarmReceiver.cancelAlarm(context, key);
         }
@@ -289,6 +329,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stopAlarm() {
             AlarmService.stopService(context);
+        }
+
+        @JavascriptInterface
+        public void stopAlarmServiceOnly() {
+            AlarmService.stopServiceOnly(context);
         }
 
         @JavascriptInterface

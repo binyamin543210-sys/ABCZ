@@ -8,14 +8,31 @@ function hasNativeAndroidBridge() {
   return typeof window.AndroidBridge !== "undefined" && window.AndroidBridge !== null;
 }
 
+function hasNativeSoundEngine() {
+  return hasNativeAndroidBridge() && typeof window.AndroidBridge.setAlertSoundType === "function";
+}
+
+function getNativeApkVersionLabel() {
+  if (!hasNativeAndroidBridge()) return "";
+  try {
+    if (typeof window.AndroidBridge.getNativeVersionName === "function") {
+      return String(window.AndroidBridge.getNativeVersionName() || "4.0.1");
+    }
+    if (typeof window.AndroidBridge.getNativeVersionCode === "function") {
+      return `build ${window.AndroidBridge.getNativeVersionCode()}`;
+    }
+  } catch {}
+  return "3.9.1 (ישן)";
+}
+
 function isUpdatedNativeApk() {
-  return hasNativeAndroidBridge() && typeof window.AndroidBridge.getSnoozeMinutes === "function";
+  return hasNativeSoundEngine();
 }
 
 const APP_SESSION_OPENED_AT = Date.now();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue50").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=v417").then((reg) => {
     try { reg.update(); } catch (e) {}
     try {
       reg.addEventListener("updatefound", () => {
@@ -5809,11 +5826,55 @@ function getAlertSoundType() {
 
 function pushAlertSoundTypeToNative(type) {
   if (!hasNativeAndroidBridge()) return;
+  const valid = ALERT_SOUND_TYPE_META[type] ? type : getAlertSoundType();
   try {
     if (typeof window.AndroidBridge.setAlertSoundType === "function") {
-      window.AndroidBridge.setAlertSoundType(type);
+      window.AndroidBridge.setAlertSoundType(valid);
     } else if (typeof window.AndroidBridge.setNotificationSoundType === "function") {
-      window.AndroidBridge.setNotificationSoundType(type);
+      window.AndroidBridge.setNotificationSoundType(valid);
+    }
+  } catch {}
+}
+
+function scheduleNativeAndroidAlarm(key, title, body, targetTs) {
+  if (!hasNativeAndroidBridge() || !key || !targetTs) return;
+  const curType = getAlertSoundType();
+  pushAlertSoundTypeToNative(curType);
+  try {
+    window.AndroidBridge.setNotificationsEnabled(true);
+    const tsRounded = Math.round(Number(targetTs));
+    if (typeof window.AndroidBridge.scheduleAlarmWithType === "function") {
+      window.AndroidBridge.scheduleAlarmWithType(String(key), String(title), String(body), tsRounded, curType);
+    } else {
+      window.AndroidBridge.scheduleAlarm(String(key), String(title), String(body), tsRounded);
+    }
+  } catch {}
+}
+
+function cancelAllNativeAlarmVariants(dateKey, id, explicitKey = null, { stopServiceOnly = false } = {}) {
+  if (!hasNativeAndroidBridge()) return;
+  try {
+    if (typeof window.AndroidBridge.cancelAlarm === "function") {
+      const keys = new Set();
+      if (explicitKey) {
+        keys.add(String(explicitKey));
+        keys.add(`${explicitKey}_snooze`);
+      }
+      if (dateKey && id) {
+        keys.add(`${dateKey}/${id}`);
+        keys.add(`${dateKey}/${id}_snooze`);
+        keys.add(`${dateKey}-${id}`);
+        keys.add(`${dateKey}-${id}_custom`);
+        keys.add(`${dateKey}-${id}_snooze`);
+      }
+      keys.forEach((k) => {
+        try { window.AndroidBridge.cancelAlarm(k); } catch {}
+      });
+    }
+    if (stopServiceOnly && typeof window.AndroidBridge.stopAlarmServiceOnly === "function") {
+      window.AndroidBridge.stopAlarmServiceOnly();
+    } else {
+      window.AndroidBridge.stopAlarm();
     }
   } catch {}
 }
@@ -5831,20 +5892,20 @@ function syncAlertSoundTypeUI() {
     card.classList.toggle("is-secondary-sound", cur !== "gihari_custom");
   });
   const isNative = hasNativeAndroidBridge();
-  const hasNativeSoundEngine =
-    isNative && typeof window.AndroidBridge.setAlertSoundType === "function";
+  const nativeSoundReady = hasNativeSoundEngine();
+  const apkVer = getNativeApkVersionLabel();
   const upgradeNotice = el("nativeSoundApkUpgradeNotice");
   if (upgradeNotice) {
-    const needsApkUpgrade = isNative && !hasNativeSoundEngine;
+    const needsApkUpgrade = isNative && !nativeSoundReady;
     upgradeNotice.classList.toggle("hidden", !needsApkUpgrade);
     upgradeNotice.style.display = needsApkUpgrade ? "block" : "none";
   }
   const hint = el("alertSoundTypeHint");
   if (hint) {
-    const suffix = hasNativeSoundEngine
-      ? " • ✅ מסונכרן לאנדרואיד (פעיל גם כשהמסך כבוי)"
+    const suffix = nativeSoundReady
+      ? ` • ✅ מנוע אנדרואיד v${apkVer} פעיל (ללא ג'יחרי גם במסך כבוי)`
       : isNative
-        ? " • ⚠️ התקן את עדכון ה-APK למטה כדי שיעבוד גם במסך כבוי"
+        ? ` • ⚠️ מותקן APK ישן (${apkVer}) – לחץ על הכפתור למטה להתקנת v4.0.1`
         : "";
     hint.textContent =
       (cur === "notification"
@@ -6620,6 +6681,7 @@ function startAlarmLoop(titleText = "אירוע ביומן") {
 
   const startCalm8SecChimePhase = () => {
     if (!_isAlarmRinging || _alarmMuted || getEffectiveSoundMode() !== "ring") return;
+    if (getAlertSoundType() !== "gihari_custom") return;
     if (_alarmCycleIndex >= 3) {
       stopAlarmLoop();
       return;
@@ -6634,7 +6696,7 @@ function startAlarmLoop(titleText = "אירוע ביומן") {
     updateReminderStageBadge(`🎶 ${curChimePreset.label}... ג'יחרי ידבר בעוד ${secsLeft} שניות (אם לא יושתק)`);
     if (window._alarmCountdownInterval) clearInterval(window._alarmCountdownInterval);
     window._alarmCountdownInterval = setInterval(() => {
-      if (!_isAlarmRinging || _alarmMuted) {
+      if (!_isAlarmRinging || _alarmMuted || getAlertSoundType() !== "gihari_custom") {
         clearInterval(window._alarmCountdownInterval);
         window._alarmCountdownInterval = null;
         return;
@@ -6671,12 +6733,14 @@ function startAlarmLoop(titleText = "אירוע ביומן") {
         window._alarmCountdownInterval = null;
       }
       if (!_isAlarmRinging || _alarmMuted || getEffectiveSoundMode() !== "ring") return;
+      if (getAlertSoundType() !== "gihari_custom") return;
       startGihariVoicePhase();
     }, 8000);
   };
 
   const startGihariVoicePhase = () => {
     if (!_isAlarmRinging || _alarmMuted || getEffectiveSoundMode() !== "ring") return;
+    if (getAlertSoundType() !== "gihari_custom") return;
     try { audio.pause(); } catch {}
     const activeVoiceKey = getGihariVoiceKey();
     const activeVoicePreset = getGihariVoicePreset(activeVoiceKey);
@@ -7053,12 +7117,9 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
   getSharedAudioCtx();
   playConfirmTick();
 
-  // אם אנחנו בתוך אפליקציית האנדרואיד המותקנת (BNAPP.apk) – רושמים שעון מעורר אמיתי של מערכת ההפעלה!
+  // אם אנחנו בתוך אפליקציית האנדרואיד המותקנת (BNAPP.apk) – רושמים שעון מעורר אמיתי עם סוג הצליל הנבחר!
   if (hasNativeAndroidBridge()) {
-    try {
-      window.AndroidBridge.setNotificationsEnabled(true);
-      window.AndroidBridge.scheduleAlarm(key, title, `${title} • ${timeInfo}`, Math.round(Number(targetTs)));
-    } catch (e) {}
+    scheduleNativeAndroidAlarm(key, title, `${title} • ${timeInfo}`, targetTs);
   }
 
   directReminders[key] = {
@@ -7078,21 +7139,23 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
   startBackgroundKeepAliveAudio();
   renderActiveRemindersBar();
 
-  postToServiceWorker({
-    type: "SCHEDULE_SW_NOTIFICATION",
-    key,
-    title: `⏰ תזכורת BNAPP: ${title}`,
-    body: `${title} • ${timeInfo}`,
-    targetTs: Number(targetTs),
-    soundMode: getEffectiveSoundMode(),
-    alertSoundType: typeof getAlertSoundType === "function" ? getAlertSoundType() : "gihari_custom",
-    snoozeMinutes: getSnoozeMinutes()
-  });
+  if (!hasNativeAndroidBridge()) {
+    postToServiceWorker({
+      type: "SCHEDULE_SW_NOTIFICATION",
+      key,
+      title: `⏰ תזכורת BNAPP: ${title}`,
+      body: `${title} • ${timeInfo}`,
+      targetTs: Number(targetTs),
+      soundMode: getEffectiveSoundMode(),
+      alertSoundType: typeof getAlertSoundType === "function" ? getAlertSoundType() : "notification",
+      snoozeMinutes: getSnoozeMinutes()
+    });
+  }
 }
 
 function cancelDirectReminder(key) {
   if (hasNativeAndroidBridge()) {
-    try { window.AndroidBridge.cancelAlarm(key); } catch (e) {}
+    cancelAllNativeAlarmVariants(null, null, key, { stopServiceOnly: true });
   }
   if (directTimeouts[key]) {
     clearTimeout(directTimeouts[key]);
@@ -7117,14 +7180,11 @@ function fireDirectReminder(key) {
   if (!rem || rem.fired) return;
   rem.fired = true;
 
-  // אם המשתמש עדיין על גרסת ה-APK הישנה – נבטל את השעון הישן של ה-APK כדי שלא יפעיל את ההתראה הישנה (0.9 שניות),
-  // והאפליקציה תפעיל אוטומטית את ההתראה היוקרתית החדשה!
-  if (hasNativeAndroidBridge() && !isUpdatedNativeApk()) {
-    try {
-      window.AndroidBridge.cancelAlarm(key);
-      window.AndroidBridge.stopAlarm();
-    } catch {}
+  // ביטול מיידי של ה-AlarmManager וה-SW המקבילים (כולל מפתח עם לוכסן "/") כדי שלעולם לא יופעל ג'יחרי כפול ברקע!
+  if (hasNativeAndroidBridge()) {
+    cancelAllNativeAlarmVariants(rem.dateKey, rem.id, key, { stopServiceOnly: true });
   }
+  postToServiceWorker({ type: "CANCEL_SW_NOTIFICATION", key });
 
   if (directTimeouts[key]) {
     clearTimeout(directTimeouts[key]);
@@ -7260,22 +7320,31 @@ function triggerReminderAlert(item) {
   const notifBody = timeInfo ? `${titleText} • ${timeInfo}` : titleText;
   const snoozeMins = getSnoozeMinutes();
 
-  // כשהאפליקציה פתוחה על המסך – מבטלים את ה-AlarmManager המקביל ועוצרים סאונד כפול
+  // כשהאפליקציה פתוחה על המסך – מבטלים את כל וריאציות ה-AlarmManager המקבילות (כולל לוכסן "/") ועוצרים סאונד כפול
   if (hasNativeAndroidBridge()) {
-    try {
-      if (typeof window.AndroidBridge.cancelAlarm === "function" && dateKey && id) {
-        window.AndroidBridge.cancelAlarm(`${dateKey}-${id}`);
-        window.AndroidBridge.cancelAlarm(`${dateKey}-${id}_custom`);
-      }
-      window.AndroidBridge.stopAlarm();
-    } catch {}
+    cancelAllNativeAlarmVariants(dateKey, id);
+    if (getAlertSoundType() !== "gihari_custom") {
+      [350, 1200, 2500].forEach((ms) => {
+        setTimeout(() => {
+          try {
+            if (typeof window.AndroidBridge.stopAlarmServiceOnly === "function") {
+              window.AndroidBridge.stopAlarmServiceOnly();
+            } else if (!hasNativeSoundEngine()) {
+              window.AndroidBridge.stopAlarm();
+            }
+          } catch {}
+        }, ms);
+      });
+    }
   }
 
-  // מפעיל את ההתראה לפי מצב השמע (במצב צלצול: 8 שניות צלצול רגוע ורק אז ג'יחרי מדבר; במצב רטט: רטט בלבד)
+  // מפעיל את ההתראה לפי סוג הצליל שנבחר (הודעה = גלינג קצר בלבד; צלצול = צלצול טלפון; ג'יחרי = 8 שניות + הקראה)
   startAlarmLoop(titleText);
 
-  // התראת מערכת (עם כפתורי השתק ונודניק ישירות מהחלונית העליונה)
-  showSystemNotification(`⏰ תזכורת: ${titleText}`, notifBody, `${dateKey}-${id}-${Date.now()}`);
+  // בדפדפן ווב רגיל (ללא גשר אנדרואיד) – מציגים גם התראת מערכת
+  if (!hasNativeAndroidBridge()) {
+    showSystemNotification(`⏰ תזכורת: ${titleText}`, notifBody, `${dateKey}-${id}-${Date.now()}`);
+  }
 
   const executeSnoozeAction = async () => {
     stopAlarmLoop();
@@ -7446,14 +7515,12 @@ function checkDueReminders() {
           armDirectTimeout(key);
           renderActiveRemindersBar();
           if (hasNativeAndroidBridge()) {
-            try {
-              window.AndroidBridge.scheduleAlarm(
-                String(key),
-                String(title),
-                `${title} • ${timeInfo}`,
-                Math.round(Number(remindTs))
-              );
-            } catch (e) {}
+            scheduleNativeAndroidAlarm(
+              String(key),
+              String(title),
+              `${title} • ${timeInfo}`,
+              remindTs
+            );
           }
         }
         return;
@@ -9894,16 +9961,12 @@ function scheduleDailySummaryAlarm() {
   if (!target) return;
 
   if (hasNativeAndroidBridge()) {
-    try {
-      window.AndroidBridge.scheduleAlarm(
-        "daily_summary_alarm",
-        "📊 הסיכום היומי שלכם מוכן!",
-        "לחצו לצפייה בסטטיסטיקה היומית ולטיפול במשימות שלא בוצעו",
-        Math.round(target.getTime())
-      );
-    } catch (e) {
-      console.warn("scheduleDailySummaryAlarm native error", e);
-    }
+    scheduleNativeAndroidAlarm(
+      "daily_summary_alarm",
+      "📊 הסיכום היומי שלכם מוכן!",
+      "לחצו לצפייה בסטטיסטיקה היומית ולטיפול במשימות שלא בוצעו",
+      target.getTime()
+    );
   }
 }
 

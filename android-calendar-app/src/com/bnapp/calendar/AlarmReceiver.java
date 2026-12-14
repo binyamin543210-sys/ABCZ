@@ -18,16 +18,25 @@ public class AlarmReceiver extends BroadcastReceiver {
     public static final String ACTION_SNOOZE_ALARM = "com.bnapp.calendar.ACTION_SNOOZE_ALARM";
 
     public static void scheduleExactAlarm(Context context, String key, String title, String body, long targetTs) {
+        if (context == null) return;
+        String prefType = context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
+            .getString("alert_sound_type", AlarmService.SOUND_TYPE_NOTIFICATION);
+        scheduleExactAlarm(context, key, title, body, targetTs, prefType);
+    }
+
+    public static void scheduleExactAlarm(Context context, String key, String title, String body, long targetTs, String soundType) {
         if (context == null || key == null) return;
         try {
+            String normType = AlarmService.normalizeSoundType(soundType);
             SharedPreferences prefs = context.getSharedPreferences("bnapp_alarms", Context.MODE_PRIVATE);
             JSONObject obj = new JSONObject();
             obj.put("key", key);
             obj.put("title", title != null ? title : "תזכורת ביומן");
             obj.put("body", body != null ? body : "הגיע זמן התזכורת");
             obj.put("targetTs", targetTs);
+            obj.put("soundType", normType);
             prefs.edit().putString(key, obj.toString()).apply();
-            scheduleInAlarmManager(context, key, title, body, targetTs);
+            scheduleInAlarmManager(context, key, title, body, targetTs, normType);
         } catch (Exception ignored) {
         }
     }
@@ -53,16 +62,19 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    private static void scheduleInAlarmManager(Context context, String key, String title, String body, long targetTs) {
+    private static void scheduleInAlarmManager(Context context, String key, String title, String body, long targetTs, String soundType) {
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
+
+            String normType = AlarmService.normalizeSoundType(soundType);
 
             Intent triggerIntent = new Intent(context, AlarmReceiver.class);
             triggerIntent.setAction(ACTION_TRIGGER_ALARM);
             triggerIntent.putExtra("key", key);
             triggerIntent.putExtra("title", title != null ? title : "תזכורת ביומן");
             triggerIntent.putExtra("body", body != null ? body : "הגיע זמן התזכורת");
+            triggerIntent.putExtra("sound_type", normType);
 
             int reqCode = key.hashCode();
             int flags = Build.VERSION.SDK_INT >= 23
@@ -76,6 +88,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             showIntent.putExtra("key", key);
             showIntent.putExtra("title", title);
             showIntent.putExtra("body", body);
+            showIntent.putExtra("sound_type", normType);
             PendingIntent showPi = PendingIntent.getActivity(context, reqCode ^ 0x5a5a, showIntent, flags);
 
             try {
@@ -154,6 +167,12 @@ public class AlarmReceiver extends BroadcastReceiver {
             String key = intent.getStringExtra("key");
             String title = intent.getStringExtra("title");
             String body = intent.getStringExtra("body");
+            String prefType = context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
+                .getString("alert_sound_type", "");
+            String intentType = intent.getStringExtra("sound_type");
+            String effectiveType = (prefType != null && !prefType.trim().isEmpty())
+                ? AlarmService.normalizeSoundType(prefType)
+                : AlarmService.normalizeSoundType(intentType);
 
             if (key != null) {
                 context.getSharedPreferences("bnapp_alarms", Context.MODE_PRIVATE)
@@ -166,6 +185,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             svc.putExtra("key", key != null ? key : "alarm");
             svc.putExtra("title", title != null ? title : "תזכורת ביומן");
             svc.putExtra("body", body != null ? body : "הגיע זמן התזכורת");
+            svc.putExtra("sound_type", effectiveType);
             try {
                 if (Build.VERSION.SDK_INT >= 26) {
                     context.startForegroundService(svc);
@@ -180,6 +200,8 @@ public class AlarmReceiver extends BroadcastReceiver {
     private void restoreAlarmsAfterBoot(Context context) {
         try {
             SharedPreferences prefs = context.getSharedPreferences("bnapp_alarms", Context.MODE_PRIVATE);
+            String defaultSoundType = context.getSharedPreferences("bnapp_prefs", Context.MODE_PRIVATE)
+                .getString("alert_sound_type", AlarmService.SOUND_TYPE_NOTIFICATION);
             Map<String, ?> all = prefs.getAll();
             long now = System.currentTimeMillis();
             for (Map.Entry<String, ?> entry : all.entrySet()) {
@@ -190,8 +212,9 @@ public class AlarmReceiver extends BroadcastReceiver {
                     String key = obj.optString("key", entry.getKey());
                     String title = obj.optString("title", "תזכורת ביומן");
                     String body = obj.optString("body", "הגיע זמן התזכורת");
+                    String st = obj.optString("soundType", defaultSoundType);
                     if (targetTs > now - 60000L) {
-                        scheduleInAlarmManager(context, key, title, body, targetTs);
+                        scheduleInAlarmManager(context, key, title, body, targetTs, st);
                     } else {
                         prefs.edit().remove(key).apply();
                     }

@@ -47,25 +47,27 @@ $manStream.CopyTo($ms)
 $manStream.Close()
 $manBytes = $ms.ToArray()
 
-# Patch versionName ("3.9.1" -> "4.0.0") in UTF-16LE string pool
-$oldVerStr = [System.Text.Encoding]::Unicode.GetBytes("3.9.1")
-$newVerStr = [System.Text.Encoding]::Unicode.GetBytes("4.0.0")
-for ($i = 0; $i -le $manBytes.Length - $oldVerStr.Length; $i++) {
-  $match = $true
-  for ($j = 0; $j -lt $oldVerStr.Length; $j++) {
-    if ($manBytes[$i + $j] -ne $oldVerStr[$j]) { $match = $false; break }
-  }
-  if ($match) {
-    [Array]::Copy($newVerStr, 0, $manBytes, $i, $newVerStr.Length)
-    Write-Host "Patched versionName -> 4.0.0 at offset $i"
+# Patch versionName ("3.9.1" or "4.0.0" -> "4.0.1") in UTF-16LE string pool
+$newVerStr = [System.Text.Encoding]::Unicode.GetBytes("4.0.1")
+foreach ($verCandidate in @("3.9.1", "4.0.0", "4.0.1")) {
+  $oldVerStr = [System.Text.Encoding]::Unicode.GetBytes($verCandidate)
+  for ($i = 0; $i -le $manBytes.Length - $oldVerStr.Length; $i++) {
+    $match = $true
+    for ($j = 0; $j -lt $oldVerStr.Length; $j++) {
+      if ($manBytes[$i + $j] -ne $oldVerStr[$j]) { $match = $false; break }
+    }
+    if ($match) {
+      [Array]::Copy($newVerStr, 0, $manBytes, $i, $newVerStr.Length)
+      Write-Host "Patched versionName ($verCandidate -> 4.0.1) at offset $i"
+    }
   }
 }
 
-# Patch versionCode (40 -> 41) in AXML int attribute (08 00 00 10 28 00 00 00)
+# Patch versionCode (40 or 41 -> 42) in AXML int attribute (08 00 00 10 XX 00 00 00)
 for ($i = 0; $i -le $manBytes.Length - 8; $i++) {
-  if ($manBytes[$i] -eq 0x08 -and $manBytes[$i+1] -eq 0x00 -and $manBytes[$i+2] -eq 0x00 -and $manBytes[$i+3] -eq 0x10 -and $manBytes[$i+4] -eq 40 -and $manBytes[$i+5] -eq 0 -and $manBytes[$i+6] -eq 0 -and $manBytes[$i+7] -eq 0) {
-    $manBytes[$i+4] = 41
-    Write-Host "Patched versionCode -> 41 at offset $($i+4)"
+  if ($manBytes[$i] -eq 0x08 -and $manBytes[$i+1] -eq 0x00 -and $manBytes[$i+2] -eq 0x00 -and $manBytes[$i+3] -eq 0x10 -and ($manBytes[$i+4] -eq 40 -or $manBytes[$i+4] -eq 41 -or $manBytes[$i+4] -eq 42) -and $manBytes[$i+5] -eq 0 -and $manBytes[$i+6] -eq 0 -and $manBytes[$i+7] -eq 0) {
+    $manBytes[$i+4] = 42
+    Write-Host "Patched versionCode -> 42 at offset $($i+4)"
   }
 }
 
