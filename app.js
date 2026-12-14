@@ -15,7 +15,7 @@ function isUpdatedNativeApk() {
 const APP_SESSION_OPENED_AT = Date.now();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue47").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue48").then((reg) => {
     try { reg.update(); } catch (e) {}
     try {
       reg.addEventListener("updatefound", () => {

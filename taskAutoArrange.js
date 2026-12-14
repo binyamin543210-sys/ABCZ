@@ -169,9 +169,10 @@
     return `"${a.title}" מתחיל בזמן ש-"${b.title}" עוד מתקיים (חפיפה ${rng(c.from, c.to)})`;
   }
 
-  function findConflicts(model, scope, skipPairs, focusDk) {
+  function findConflicts(model, scope, skipPairs, focusDk, onlyDk = null) {
     const out = [];
     for (const [dk, list] of model) {
+      if (onlyDk && dk !== onlyDk) continue;
       const sorted = list.slice().sort((x, y) => x.start - y.start || x.end - y.end);
       for (let i = 0; i < sorted.length; i++) {
         for (let j = i + 1; j < sorted.length; j++) {
@@ -254,32 +255,45 @@
     return true;
   }
 
+  function findClosestSlotOnDay(item, day, win, blocks, mode, targetStart) {
+    const lo = win[0] + item.tTo;
+    const hi = win[1] - item.tFrom - item.dur;
+    if (hi < lo) return null;
+    let best = null;
+    for (let s = lo; s <= hi; s += 5) {
+      if (!slotFree(item, s, blocks)) continue;
+      // במצב פתרון חפיפה: המרחק המינימלי מהשעה המקורית של המשימה (עדיפות קלה להצמדה מדויקת או לרבע שעה)
+      const dist = mode === "place"
+        ? s - lo + (s % 15 ? 2000 : 0)
+        : Math.abs(s - targetStart) + (s % 15 ? 0.25 : 0);
+      if (!best || dist < best.dist) best = { s, dist };
+      if (mode === "place" && s % 15 === 0) break;
+    }
+    return best ? { dk: day.dk, start: best.s, end: best.s + item.dur } : null;
+  }
+
   function findSlot(item, model, days, mode, startDk, maxDays, targetStart, now) {
-    let fallback = null;
     const startIdx = Math.max(0, days.findIndex((d) => d.dk >= startDk));
     let scanned = 0;
     for (let i = startIdx; i < days.length && scanned < maxDays; i++, scanned++) {
       const day = days[i];
       const win = dayWindow(day, mode, now);
       if (!win) continue;
-      const blocks = otherBlocks(item, day.dk, model).concat(routineBlocks(day, item.owner, mode));
-      const lo = win[0] + item.tTo;
-      const hi = win[1] - item.tFrom - item.dur;
-      if (hi < lo) continue;
-      let best = null;
-      for (let s = lo; s <= hi; s += 5) {
-        if (!slotFree(item, s, blocks)) continue;
-        const dist = mode === "place" ? s - lo + (s % 15 ? 2000 : 0) : Math.abs(s - targetStart) + (s % 15 ? 0.5 : 0);
-        if (!best || dist < best.dist) best = { s, dist };
-        if (mode === "place" && s % 15 === 0) break;
-      }
-      if (best) {
-        const slot = { dk: day.dk, start: best.s, end: best.s + item.dur };
-        if (mode === "place" || Math.abs(best.s - targetStart) <= 240) return slot;
-        if (!fallback) fallback = slot;
+      const evBlocks = otherBlocks(item, day.dk, model);
+      const rBlocks = routineBlocks(day, item.owner, mode);
+      const slot = findClosestSlotOnDay(item, day, win, evBlocks.concat(rBlocks), mode, targetStart);
+      // בפתרון חפיפה: תמיד מעדיפים חלון פנוי באותו היום (במועד הקרוב ביותר לשעת המשימה המקורית)
+      if (slot) return slot;
+
+      // אם באותו היום לא נמצא חלון בגלל שגרת ערב/התארגנות – בודקים שוב באותו היום מול אירועים+שינה בלבד
+      // לפני שגולשים ליום אחר
+      if (mode === "resolve" && day.dk === item.dk) {
+        const sleepOnly = rBlocks.filter((b) => b.s === 0);
+        const relaxedSlot = findClosestSlotOnDay(item, day, win, evBlocks.concat(sleepOnly), mode, targetStart);
+        if (relaxedSlot) return relaxedSlot;
       }
     }
-    return fallback;
+    return null;
   }
 
   // --------------------------------------------------------------- proposals
@@ -316,7 +330,7 @@
 
   function buildProposals(opts = {}) {
     const st = S();
-    const result = { cards: [], stats: { items: 0, days: 0 }, scope: "all" };
+    const result = { cards: [], stats: { items: 0, days: 0 }, scope: "all", dayOnly: false, focusDk: null };
     if (!st || !st.cache) return result;
 
     const now = new Date();
@@ -324,18 +338,24 @@
     const scope = opts.scope || (cu === "shared" ? "all" : cu);
     result.scope = scope;
     const focusDk = opts.focusDateKey || null;
+    const dayOnly = Boolean(opts.dayOnly && focusDk && focusDk !== "undated");
+    result.dayOnly = dayOnly;
+    result.focusDk = focusDk;
+
     const days = planDays(focusDk);
     const { model, total } = buildModel(st, days);
-    result.stats = { items: total, days: days.length };
+    result.stats = dayOnly
+      ? { items: (model.get(focusDk) || []).length, days: 1 }
+      : { items: total, days: days.length };
 
     const locked = new Set();
     const origin = new Map();
     const skipPairs = new Set();
     let n = 0;
 
-    // -------- A. real conflicts
+    // -------- A. real conflicts (במצב חלונית יום: רק חפיפות של אותו היום!)
     for (let guard = 0; guard < 80; guard++) {
-      const all = findConflicts(model, scope, skipPairs, focusDk);
+      const all = findConflicts(model, scope, skipPairs, focusDk, dayOnly ? focusDk : null);
       if (!all.length) break;
       const { a, b, c, pk } = all[0];
       skipPairs.add(pk);
@@ -374,6 +394,9 @@
       }
       result.cards.push(card);
     }
+
+    // במצב פתיחה מתוך חלונית היום – מציגים אך ורק חפיפות של אותו היום, ללא שאר המשימות
+    if (dayOnly) return result;
 
     // -------- B. placing tasks that have no time / no date
     const todayDk = call(dateKeyFromDate, now);
@@ -539,9 +562,13 @@
     }
     const sub = $("autoArrangeSub");
     if (sub) {
-      const scanned = `נסרקו ${cur.stats.items} פריטים ב-${cur.stats.days} ימים`;
+      const scanned = cur.dayOnly && cur.focusDk
+        ? `${dayLabel(cur.focusDk)} • נסרקו ${cur.stats.items} פריטים`
+        : `נסרקו ${cur.stats.items} פריטים ב-${cur.stats.days} ימים`;
       sub.textContent = cur.cards.length
-        ? `${scanned} • ${conflicts} חפיפות, ${places} משימות לשיבוץ • אושרו ${approved}, נדחו ${rejected}`
+        ? cur.dayOnly
+          ? `${scanned} • ${conflicts} חפיפות • אושרו ${approved}, נדחו ${rejected}`
+          : `${scanned} • ${conflicts} חפיפות, ${places} משימות לשיבוץ • אושרו ${approved}, נדחו ${rejected}`
         : `${scanned} – לא נמצאו חפיפות.`;
     }
     $("aaScopeMine")?.classList.toggle("active", scopeChoice === "mine");
@@ -552,11 +579,12 @@
     const listEl = $("autoArrangeList");
     if (!listEl) return;
     if (!cur.cards.length) {
+      const dayTxt = cur.dayOnly && cur.focusDk ? `ב-${dayLabel(cur.focusDk)}` : `ב-${cur.stats.days} הימים הקרובים`;
       listEl.innerHTML = `
         <div class="aa-empty">
           <div class="aa-empty-ico">🎉</div>
-          <div class="aa-empty-title">אין חפיפות ביומן</div>
-          <div class="aa-empty-sub">נסרקו ${cur.stats.items} אירועים ומשימות ב-${cur.stats.days} הימים הקרובים${cur.scope === "all" ? "" : " (שלך + משותפים)"} – הכל מסודר. אפשר להחליף ל"הכל" כדי לבדוק גם את ננה.</div>
+          <div class="aa-empty-title">אין חפיפות ${cur.dayOnly && cur.focusDk ? `ב-${esc(dayLabel(cur.focusDk))}` : "ביומן"}</div>
+          <div class="aa-empty-sub">נסרקו ${cur.stats.items} אירועים ומשימות ${esc(dayTxt)}${cur.scope === "all" ? "" : " (שלך + משותפים)"} – הכל מסודר. אפשר להחליף ל"הכל" כדי לבדוק גם את ננה.</div>
         </div>`;
     } else {
       listEl.innerHTML = cur.cards.map(renderCard).join("");
@@ -621,7 +649,7 @@
     $("btnTasksAutoArrange")?.addEventListener("click", () => open({}));
     $("btnDayAutoArrange")?.addEventListener("click", () => {
       const dk = S()?.ui?.openDayKey || null;
-      open({ focusDateKey: dk });
+      open({ focusDateKey: dk, dayOnly: Boolean(dk) });
     });
     $("aaScopeMine")?.addEventListener("click", () => { scopeChoice = "mine"; rebuild(lastOpts); });
     $("aaScopeAll")?.addEventListener("click", () => { scopeChoice = "all"; rebuild(lastOpts); });
