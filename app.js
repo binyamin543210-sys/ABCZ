@@ -15,7 +15,7 @@ function isUpdatedNativeApk() {
 const APP_SESSION_OPENED_AT = Date.now();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("./sw.js?v=blue49").then((reg) => {
+  navigator.serviceWorker.register("./sw.js?v=blue50").then((reg) => {
     try { reg.update(); } catch (e) {}
     try {
       reg.addEventListener("updatefound", () => {
@@ -5799,23 +5799,6 @@ function getAlertSoundType() {
   return "gihari_custom";
 }
 
-function supportsNativeAlertSoundTypes() {
-  return hasNativeAndroidBridge() && (
-    typeof window.AndroidBridge.setAlertSoundType === "function" ||
-    typeof window.AndroidBridge.setNotificationSoundType === "function"
-  );
-}
-
-function shouldUseNativeAndroidAlarm() {
-  if (!hasNativeAndroidBridge()) return false;
-  // בגרסת ה-APK הקיימת שעדיין לא מכירה alertSoundType, השעון המקורי תמיד מפעיל דיבור של ג'יחרי.
-  // לכן כשנבחר "צליל הודעה" או "צלצול טלפון" נשתמש בצליל המערכת/ווב + התראת Push/SW ולא בשעון המדבר של ה-APK!
-  if (getAlertSoundType() !== "gihari_custom" && !supportsNativeAlertSoundTypes()) {
-    return false;
-  }
-  return true;
-}
-
 function pushAlertSoundTypeToNative(type) {
   if (!hasNativeAndroidBridge()) return;
   try {
@@ -5823,15 +5806,6 @@ function pushAlertSoundTypeToNative(type) {
       window.AndroidBridge.setAlertSoundType(type);
     } else if (typeof window.AndroidBridge.setNotificationSoundType === "function") {
       window.AndroidBridge.setNotificationSoundType(type);
-    }
-    // אם ה-APK לא תומך ב-alertSoundType והמשתמש בחר הודעה/צלצול – מבטלים שעונים מקוריים מדברים שכבר נקבעו
-    if (type !== "gihari_custom" && !supportsNativeAlertSoundTypes()) {
-      try { window.AndroidBridge.stopAlarm(); } catch {}
-      try {
-        Object.keys(directReminders || {}).forEach((k) => {
-          try { window.AndroidBridge.cancelAlarm(k); } catch {}
-        });
-      } catch {}
     }
   } catch {}
 }
@@ -7054,14 +7028,12 @@ function scheduleDirectReminder({ id, dateKey, ev, targetTs }) {
   getSharedAudioCtx();
   playConfirmTick();
 
-  // אם אנחנו בתוך אפליקציית האנדרואיד המותקנת (BNAPP.apk) – רושמים שעון מעורר מקורי רק כשה-APK מתאים לסוג הצליל הנבחר
-  if (shouldUseNativeAndroidAlarm()) {
+  // אם אנחנו בתוך אפליקציית האנדרואיד המותקנת (BNAPP.apk) – רושמים שעון מעורר אמיתי של מערכת ההפעלה!
+  if (hasNativeAndroidBridge()) {
     try {
       window.AndroidBridge.setNotificationsEnabled(true);
       window.AndroidBridge.scheduleAlarm(key, title, `${title} • ${timeInfo}`, Math.round(Number(targetTs)));
     } catch (e) {}
-  } else if (hasNativeAndroidBridge()) {
-    try { window.AndroidBridge.cancelAlarm(key); } catch (e) {}
   }
 
   directReminders[key] = {
@@ -7287,7 +7259,7 @@ function triggerReminderAlert(item) {
     const targetId = id || "snooze";
     const targetDk = dateKey || dateKeyFromDate(new Date());
 
-    if (shouldUseNativeAndroidAlarm() && typeof window.AndroidBridge.snoozeAlarmNow === "function") {
+    if (hasNativeAndroidBridge() && typeof window.AndroidBridge.snoozeAlarmNow === "function") {
       try {
         window.AndroidBridge.snoozeAlarmNow(`${targetDk}/${targetId}`, titleText, notifBody, mins);
       } catch {}
@@ -7444,7 +7416,7 @@ function checkDueReminders() {
           saveDirectRemindersToStorage();
           armDirectTimeout(key);
           renderActiveRemindersBar();
-          if (shouldUseNativeAndroidAlarm()) {
+          if (hasNativeAndroidBridge()) {
             try {
               window.AndroidBridge.scheduleAlarm(
                 String(key),
@@ -7453,8 +7425,6 @@ function checkDueReminders() {
                 Math.round(Number(remindTs))
               );
             } catch (e) {}
-          } else if (hasNativeAndroidBridge()) {
-            try { window.AndroidBridge.cancelAlarm(String(key)); } catch (e) {}
           }
         }
         return;
@@ -9894,7 +9864,7 @@ function scheduleDailySummaryAlarm() {
   }
   if (!target) return;
 
-  if (shouldUseNativeAndroidAlarm()) {
+  if (hasNativeAndroidBridge()) {
     try {
       window.AndroidBridge.scheduleAlarm(
         "daily_summary_alarm",
@@ -9905,8 +9875,6 @@ function scheduleDailySummaryAlarm() {
     } catch (e) {
       console.warn("scheduleDailySummaryAlarm native error", e);
     }
-  } else if (hasNativeAndroidBridge()) {
-    try { window.AndroidBridge.cancelAlarm("daily_summary_alarm"); } catch {}
   }
 }
 
