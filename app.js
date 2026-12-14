@@ -1888,6 +1888,13 @@ function stopGihariVoicePreview() {
       _bgAudioEl.pause();
     }
   } catch {}
+  if (hasNativeAndroidBridge() && !_isAlarmRinging) {
+    try {
+      if (typeof window.AndroidBridge.stopSystemSoundPreview === "function") {
+        window.AndroidBridge.stopSystemSoundPreview();
+      }
+    } catch {}
+  }
 }
 
 function gihariSpeak(text) {
@@ -5453,6 +5460,7 @@ function initFirebaseListeners() {
       state.settings.alertSoundType = settings.alertSoundType;
       try { localStorage.setItem("bnapp_alert_sound_type", settings.alertSoundType); } catch {}
       try { syncAlertSoundTypeUI(); } catch {}
+      try { pushAlertSoundTypeToNative(settings.alertSoundType); } catch {}
     }
 
     state.targets = settings.targets || state.targets;
@@ -5819,14 +5827,31 @@ function syncAlertSoundTypeUI() {
   if (chimeCard) {
     chimeCard.classList.toggle("is-secondary-sound", cur !== "gihari_custom");
   }
+  qsa(".gihari-voice-card").forEach((card) => {
+    card.classList.toggle("is-secondary-sound", cur !== "gihari_custom");
+  });
+  const isNative = hasNativeAndroidBridge();
+  const hasNativeSoundEngine =
+    isNative && typeof window.AndroidBridge.setAlertSoundType === "function";
+  const upgradeNotice = el("nativeSoundApkUpgradeNotice");
+  if (upgradeNotice) {
+    const needsApkUpgrade = isNative && !hasNativeSoundEngine;
+    upgradeNotice.classList.toggle("hidden", !needsApkUpgrade);
+    upgradeNotice.style.display = needsApkUpgrade ? "block" : "none";
+  }
   const hint = el("alertSoundTypeHint");
   if (hint) {
+    const suffix = hasNativeSoundEngine
+      ? " • ✅ מסונכרן לאנדרואיד (פעיל גם כשהמסך כבוי)"
+      : isNative
+        ? " • ⚠️ התקן את עדכון ה-APK למטה כדי שיעבוד גם במסך כבוי"
+        : "";
     hint.textContent =
-      cur === "notification"
-        ? "פעיל כעת: 💬 צליל הודעה רגיל (SMS / Notification) בכל התראה."
+      (cur === "notification"
+        ? "פעיל כעת: 💬 צליל הודעה רגיל (גלינג קצר בלבד, ללא ג'יחרי)"
         : cur === "ringtone"
-          ? "פעיל כעת: 📞 צלצול טלפון רגיל (Ringtone) עד להשתקה או נודניק."
-          : "פעיל כעת: 🎙️ צלצול פתיחה (8 שניות) + הקראת זמר של ג'יחרי.";
+          ? "פעיל כעת: 📞 צלצול טלפון רגיל (ללא ג'יחרי)"
+          : "פעיל כעת: 🎙️ צלצול פתיחה (8 שניות) + הקראת זמר של ג'יחרי") + suffix;
   }
 }
 
@@ -7235,9 +7260,13 @@ function triggerReminderAlert(item) {
   const notifBody = timeInfo ? `${titleText} • ${timeInfo}` : titleText;
   const snoozeMins = getSnoozeMinutes();
 
-  // כשהאפליקציה פתוחה על המסך – עוצרים את הסאונד הישן של ה-APK כדי שיושמע בדיוק הצלצול שנבחר (מתוך 12 הצלצולים) וקול הזמר של ג'יחרי!
+  // כשהאפליקציה פתוחה על המסך – מבטלים את ה-AlarmManager המקביל ועוצרים סאונד כפול
   if (hasNativeAndroidBridge()) {
     try {
+      if (typeof window.AndroidBridge.cancelAlarm === "function" && dateKey && id) {
+        window.AndroidBridge.cancelAlarm(`${dateKey}-${id}`);
+        window.AndroidBridge.cancelAlarm(`${dateKey}-${id}_custom`);
+      }
       window.AndroidBridge.stopAlarm();
     } catch {}
   }

@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-15-3-restore-alarms';
+const CACHE_NAME = 'bnapp-v4-16-native-sound-engine';
 const FIRED_REMINDERS_CACHE = 'bnapp-fired-reminders-v1';
 const FIRED_REMINDERS_URL = '/__bnapp_fired_reminders__.json';
 const swTimers = new Map();
