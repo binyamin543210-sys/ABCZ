@@ -1371,7 +1371,10 @@
     return `
       <div class="fin2-bud-top">${paceChipHtml(p)}<span class="fin2-bud-txt"><strong dir="ltr">${fmt0(p.varSpent)}</strong> / ${fmt0(BUDGET.variable)}</span></div>
       <div class="fin2-bud-bar"><i style="width:${pct}%;background:${color};"></i><b style="inset-inline-start:${mark}%"></b></div>
-      <div class="fin2-bud-sub">נשארו ${fmt0(Math.max(0, p.remaining))} • ימים בעמידה בתקציב היומי (עד ${fmt0(p.dailyBudgetCap)}): <strong>${p.daysWithinBudget}/${p.elapsedDays}</strong></div>`;
+      <div class="fin2-bud-sub">
+        <span class="fin2-bud-rem">נשארו <strong dir="ltr">${fmt0(Math.max(0, p.remaining))}</strong></span>
+        <span class="fin2-bud-days">📅 ימים בעמידה בתקציב היומי (עד <span dir="ltr">${fmt0(p.dailyBudgetCap)}</span>): <strong dir="ltr">${p.daysWithinBudget}/${p.elapsedDays}</strong></span>
+      </div>`;
   }
 
   // ---- נתונים לסיכום שבועי ----
