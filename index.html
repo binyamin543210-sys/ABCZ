@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V4.18</title>
+  <title>BNAPP V4.19</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -33,15 +33,16 @@
   <!-- Singers Profiles + App -->
   <script defer src="singersProfiles.js?v=v417"></script>
   <script defer src="travel.js?v=v417"></script>
-  <script defer src="app.js?v=v417"></script>
+  <script defer src="app.js?v=v419"></script>
   <script defer src="statsTopics.js?v=v417"></script>
   <script defer src="finance.js?v=v418"></script>
   <script defer src="weeklySummary.js?v=v417"></script>
   <script defer src="laundryPlanner.js?v=v417"></script>
   <script defer src="taskAutoArrange.js?v=v417"></script>
+  <script defer src="shauliTts.js?v=v419"></script>
   <script defer src="gihariTools.js?v=v417"></script>
-  <script defer src="gihariAgent.js?v=v417"></script>
-  <script defer src="gihariUI.js?v=v417"></script>
+  <script defer src="gihariAgent.js?v=v419"></script>
+  <script defer src="gihariUI.js?v=v419"></script>
 </head>
 
 <body>
@@ -327,10 +328,10 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.18)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.19)</span>
             </div>
             <div class="widget-showcase-sub">
-              לחץ על הכפתור למטה לסנכרון מיידי. <strong>עדכון v4.17 + APK v4.0.1:</strong> ג'יחרי לא יופעל לעולם כשנבחר צליל הודעה או צלצול טלפון (גם כשהאפליקציה פתוחה וגם כשהמסך כבוי)!
+              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.19:</strong> חיבור קול שאולי (Tailscale HTTPS) עם גיבוי אוטומטי + הגדרת אופי וסגנון דיבור מותאם אישית לג'יחרי!
             </div>
             <div class="notif-grid" style="margin-top:6px; grid-template-columns: 1fr;">
               <button type="button" id="btnSettingsForceUpdate" class="primary-pill full-width">🔄 עדכן עכשיו לגרסה החדשה (סנכרון מיידי)</button>
@@ -364,6 +365,51 @@
                 <button id="gihariKeyClear" type="button" class="ghost-pill small">מחק מפתח</button>
               </div>
               <div id="gihariKeyStatus" class="small-text"></div>
+            </div>
+          </details>
+
+          <details id="settingsShauliCard" class="setting-row gihari-settings-ai-box">
+            <summary class="gihari-settings-ai-summary">
+              <span class="setting-icon">🎙️</span>
+              <span class="setting-label">קול שאולי (שרת דיבור אישי)</span>
+              <span id="shauliTtsBadge" class="gihari-key-badge">לא הוגדר</span>
+            </summary>
+            <div class="gihari-settings-ai-body">
+              <div class="small-text">מחבר את ג'יחרי והתזכורות הקוליות לקול <strong>שאולי</strong> (HTTPS מאובטח דרך Tailscale, עובד גם ברשת סלולרית עם גיבוי אוטומטי).</div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; font-weight:700; cursor:pointer; margin:2px 0;">
+                <input id="shauliEnabledToggle" type="checkbox" />
+                <span>הפעל את קול שאולי לג'יחרי ולתזכורות</span>
+              </label>
+              <input id="shauliTokenInput" type="password" dir="ltr" placeholder="הדבק טוקן גישה לשאולי (Bearer Token)" autocomplete="off" />
+              <label style="display:flex; align-items:center; gap:8px; font-size:0.78rem; color:var(--text-soft); cursor:pointer;">
+                <input id="shauliPersistToggle" type="checkbox" checked />
+                <span>שמור טוקן במכשיר זה בלבד (ללא העלאה לענן; כבה לשמירה בזיכרון ההפעלה בלבד)</span>
+              </label>
+              <div class="gihari-settings-ai-btns" style="flex-wrap:wrap;">
+                <button id="shauliTokenSave" type="button" class="primary-pill small">שמור טוקן</button>
+                <button id="shauliTestBtn" type="button" class="primary-pill small">▶️ בדוק קול שאולי</button>
+                <button id="shauliHealthBtn" type="button" class="ghost-pill small">🩺 בדוק שרת</button>
+                <button id="shauliStopBtn" type="button" class="ghost-pill small">⏹️ עצור</button>
+                <button id="shauliTokenClear" type="button" class="ghost-pill small">🗑️ מחק טוקן</button>
+              </div>
+              <div id="shauliTtsStatus" class="small-text"></div>
+            </div>
+          </details>
+
+          <details id="settingsGihariPersonaCard" class="setting-row gihari-settings-ai-box">
+            <summary class="gihari-settings-ai-summary">
+              <span class="setting-icon">🎭</span>
+              <span class="setting-label">אופי וסגנון דיבור של ג'יחרי (פרומפט מותאם)</span>
+              <span id="gihariPersonaBadge" class="gihari-key-badge">ברירת מחדל</span>
+            </summary>
+            <div class="gihari-settings-ai-body">
+              <div class="small-text">הגדר כאן איך תרצה שג'יחרי ידבר (אופי, הומור, סלנג, סגנון פנייה). עובד עם מפתח ה-AI ומסתנכרן אוטומטית.</div>
+              <textarea id="gihariPersonaInput" rows="4" dir="rtl" placeholder="לדוגמה: דבר בסגנון שאולי – קולח, מצחיק, עם משפטים קצרים ועוקצנות חברית, אבל תמיד ענייני לגבי השעות והמשימות..." style="width:100%; border-radius:12px; padding:8px 10px; font-family:inherit; font-size:0.84rem; resize:vertical;"></textarea>
+              <div class="gihari-settings-ai-btns">
+                <button id="gihariPersonaSave" type="button" class="primary-pill small">שמור אופי</button>
+                <button id="gihariPersonaReset" type="button" class="ghost-pill small">איפוס לברירת מחדל</button>
+              </div>
+              <div id="gihariPersonaStatus" class="small-text"></div>
             </div>
           </details>
 

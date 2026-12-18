@@ -1818,6 +1818,20 @@ function playGihariVoiceWithPreset(rawText, presetKey = null, opts = {}) {
     if (onEnded) onEnded();
   };
 
+  // עדיפות ראשונה בתזכורות קוליות: קול שאולי (Tailscale HTTPS) אם מופעל ויש טוקן, עם גיבוי אוטומטי מלא למנוע המובנה
+  if (!isPreview && window.ShauliTts && typeof window.ShauliTts.isActive === "function" && window.ShauliTts.isActive() && navigator.onLine !== false) {
+    const cleanTaskOnly = String(opts.taskTitle || rawText || "משימה ביומן").trim();
+    const shauliLine = `תזכורת, ${cleanTaskOnly}`;
+    window.ShauliTts.speak(shauliLine, {
+      onEnded: () => finishPlayback(),
+      onError: () => {
+        if (finished || !_isVoicePlaying) return;
+        playAudioTtsFallback(spokenText, preset, finishPlayback);
+      }
+    });
+    return true;
+  }
+
   // אם קיים גשר אנדרואיד עם פונקציית TTS מובנית
   if (hasNativeAndroidBridge() && typeof window.AndroidBridge.speakHebrew === "function") {
     try {
@@ -1900,6 +1914,7 @@ function stopGihariVoicePreview() {
   try {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   } catch {}
+  try { window.ShauliTts?.stop(); } catch {}
   try {
     if (_bgAudioEl && !_isAlarmRinging) {
       _bgAudioEl.pause();
@@ -5480,6 +5495,19 @@ function initFirebaseListeners() {
       try { pushAlertSoundTypeToNative(settings.alertSoundType); } catch {}
     }
 
+    if (typeof settings.gihariCustomPersona === "string") {
+      try {
+        if (window.GihariAgent && typeof window.GihariAgent.setCustomPersona === "function") {
+          if (window.GihariAgent.getCustomPersona() !== settings.gihariCustomPersona.trim()) {
+            window.GihariAgent.setCustomPersona(settings.gihariCustomPersona);
+          }
+        }
+        if (window.GihariUI && typeof window.GihariUI.refreshPersonaUI === "function") {
+          window.GihariUI.refreshPersonaUI();
+        }
+      } catch {}
+    }
+
     state.targets = settings.targets || state.targets;
 
     el("cityLabel").textContent = state.settings.city || "לא נבחרה";
@@ -5487,6 +5515,12 @@ function initFirebaseListeners() {
     if (cityIn && document.activeElement !== cityIn) cityIn.value = state.settings.city || "";
     try { syncWidgetDataAndPreview(coordsChanged); } catch {}
   });
+  window._saveGihariPersonaToFirebase = async (personaText) => {
+    try {
+      await update(ref(db, "settings"), { gihariCustomPersona: String(personaText || "").trim() });
+    } catch {}
+  };
+
   if (el("targetSleep")) {
     el("targetSleep").value = state.targets?.["שינה"]?.hours ?? 8;
   }
@@ -6786,6 +6820,7 @@ function stopAlarmLoop() {
   try {
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   } catch {}
+  try { window.ShauliTts?.stop(); } catch {}
 
   const muteBtn = el("btnReminderMuteNow");
   if (muteBtn) {

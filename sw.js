@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-18-finance-budget-ui';
+const CACHE_NAME = 'bnapp-v4-19-shauli-tts-and-persona';
 const FIRED_REMINDERS_CACHE = 'bnapp-fired-reminders-v1';
 const FIRED_REMINDERS_URL = '/__bnapp_fired_reminders__.json';
 const swTimers = new Map();
@@ -60,6 +60,7 @@ self.addEventListener('install', (event) => {
       cache.addAll([
         './manifest.webmanifest',
         './singersProfiles.js',
+        './shauliTts.js',
         './finance.js',
         './weeklySummary.js',
         './taskAutoArrange.js',
@@ -95,6 +96,7 @@ self.addEventListener('fetch', (event) => {
     event.request.mode === 'navigate' ||
     url.includes('index.html') ||
     url.includes('singersProfiles.js') ||
+    url.includes('shauliTts.js') ||
     url.includes('app.js') ||
     url.includes('travel.js') ||
     url.includes('statsTopics.js') ||

@@ -104,6 +104,7 @@
       ttsActiveSource = null;
     }
     try { window.speechSynthesis?.cancel(); } catch {}
+    try { window.ShauliTts?.stop(); } catch {}
     try {
       if (ttsAudio) {
         ttsAudio.onended = null;
@@ -335,6 +336,21 @@
     const seq = ttsSeq;
     if (btnEl) setActiveSpeakBtn(btnEl);
     const preset = getSingerRateAndPitch();
+
+    // 0) קול שאולי (שרת Tailscale אישי) – עדיפות עליונה כשמופעל ויש טוקן, עם גיבוי אוטומטי מלא
+    if (window.ShauliTts?.isActive() && navigator.onLine !== false) {
+      try {
+        const shauliBlob = await window.ShauliTts.fetchAudioBlob(clean);
+        if (seq !== ttsSeq) { finish(); return; }
+        let okShauli = await playBlobAudio(shauliBlob, seq);
+        if (!okShauli && seq === ttsSeq) okShauli = await playWavViaWebAudio(shauliBlob, seq);
+        if (okShauli || seq !== ttsSeq) { finish(); return; }
+      } catch (e) {
+        console.warn("Shauli TTS fallback:", e?.code || e?.status || e?.message || "error");
+      }
+    }
+
+    if (seq !== ttsSeq) { finish(); return; }
 
     // 1) קול AI אנושי בעברית (Gemini 3.8 Flash-Lite TTS + גיבוי אוטומטי ל-Gemini 3.8 Flash TTS) דרך WebAudio!
     if (window.GihariAgent?.hasKey() && navigator.onLine !== false && typeof window.GihariAgent.synthesizeSpeech === "function") {
@@ -684,6 +700,182 @@
     });
   }
 
+  // ---------- קול שאולי (שרת דיבור אישי – Tailscale HTTPS) ----------
+  function updateShauliSettingsStatus(customMsg = null) {
+    const st = window.ShauliTts;
+    if (!st) return;
+    const hasTok = st.hasToken();
+    const active = st.isActive();
+    const badge = $("shauliTtsBadge");
+    if (badge) {
+      badge.textContent = active ? "שאולי פעיל ✅" : (hasTok ? "מושהה" : "לא הוגדר");
+      badge.classList.toggle("is-connected", active);
+    }
+    const tog = $("shauliEnabledToggle");
+    if (tog) tog.checked = st.isEnabled();
+    const persistCb = $("shauliPersistToggle");
+    if (persistCb) persistCb.checked = st.isPersistEnabled();
+    const statusEl = $("shauliTtsStatus");
+    if (statusEl) {
+      if (customMsg !== null) {
+        statusEl.textContent = customMsg;
+      } else if (active) {
+        statusEl.textContent = st.isPersistEnabled()
+          ? "✅ קול שאולי מחובר ומופעל (הטוקן שמור במכשיר זה בלבד, לא בענן)."
+          : "✅ קול שאולי פעיל להפעלה הנוכחית בלבד (בזיכרון).";
+      } else if (hasTok) {
+        statusEl.textContent = "⏸️ יש טוקן שמור, אך קול שאולי כבוי כרגע – הפעל את המתג למעלה.";
+      } else {
+        statusEl.textContent = "הדבק את טוקן הגישה של שאולי ולחץ שמור. בזמן ניתוק יופעל קול גיבוי אוטומטית.";
+      }
+    }
+  }
+
+  function initShauliSettingsBox() {
+    const card = $("settingsShauliCard");
+    if (!card || card.dataset.bound || !window.ShauliTts) return;
+    card.dataset.bound = "1";
+    const inp = $("shauliTokenInput");
+    const persistCb = $("shauliPersistToggle");
+    const enabledCb = $("shauliEnabledToggle");
+    if (inp && window.ShauliTts.hasToken()) {
+      inp.placeholder = "טוקן שמור (הדבק כאן כדי להחליף)";
+    }
+    updateShauliSettingsStatus();
+
+    enabledCb?.addEventListener("change", () => {
+      window.ShauliTts.setEnabled(Boolean(enabledCb.checked));
+      updateShauliSettingsStatus();
+      try { showToast(enabledCb.checked ? "🎙️ קול שאולי הופעל" : "קול שאולי הושהה", 2000); } catch {}
+    });
+
+    persistCb?.addEventListener("change", () => {
+      const curTok = (inp?.value || "").trim() || window.ShauliTts.getToken();
+      if (curTok) {
+        window.ShauliTts.setToken(curTok, { persist: Boolean(persistCb.checked) });
+      } else {
+        try { localStorage.setItem("bnapp_shauli_token_persist", persistCb.checked ? "1" : "0"); } catch {}
+      }
+      updateShauliSettingsStatus();
+    });
+
+    $("shauliTokenSave")?.addEventListener("click", () => {
+      const val = (inp?.value || "").trim();
+      if (!val) {
+        try { showToast("הדבק תחילה את טוקן הגישה של שאולי"); } catch {}
+        return;
+      }
+      const persist = persistCb ? Boolean(persistCb.checked) : true;
+      window.ShauliTts.setToken(val, { persist });
+      if (inp) {
+        inp.value = "";
+        inp.placeholder = "טוקן שמור (הדבק כאן כדי להחליף)";
+      }
+      updateShauliSettingsStatus();
+      try { showToast("✅ טוקן שאולי נשמר – לחץ 'בדוק קול שאולי' לשמוע!", 2800); } catch {}
+    });
+
+    $("shauliTokenClear")?.addEventListener("click", () => {
+      window.ShauliTts.stop();
+      window.ShauliTts.clearToken();
+      if (inp) {
+        inp.value = "";
+        inp.placeholder = "הדבק טוקן גישה לשאולי (Bearer Token)";
+      }
+      updateShauliSettingsStatus("🗑️ הטוקן נמחק מהמכשיר.");
+      try { showToast("טוקן שאולי נמחק", 2000); } catch {}
+    });
+
+    $("shauliHealthBtn")?.addEventListener("click", async () => {
+      updateShauliSettingsStatus("🩺 בודק זמינות שרת (/health)...");
+      const res = await window.ShauliTts.checkHealth();
+      updateShauliSettingsStatus(res.ok ? `✅ ${res.message}` : `⚠️ ${res.message}`);
+    });
+
+    $("shauliTestBtn")?.addEventListener("click", async () => {
+      unlockAudio();
+      const typed = (inp?.value || "").trim();
+      if (typed) {
+        window.ShauliTts.setToken(typed, { persist: persistCb ? Boolean(persistCb.checked) : true });
+        inp.value = "";
+        inp.placeholder = "טוקן שמור (הדבק כאן כדי להחליף)";
+      }
+      if (!window.ShauliTts.hasToken()) {
+        updateShauliSettingsStatus("⚠️ חסר טוקן גישה – הדבק טוקן ולחץ שמור.");
+        try { showToast("הזן קודם טוקן גישה של שאולי"); } catch {}
+        return;
+      }
+      updateShauliSettingsStatus("🎙️ שולח בקשת בדיקה לשרת שאולי...");
+      const ok = await window.ShauliTts.speak(
+        "אהלן, כאן שאולי. החיבור לאפליקציית התזכורות עובד מצוין!",
+        {
+          onEnded: () => updateShauliSettingsStatus("✅ קול שאולי פועל חלק!"),
+          onError: (err) => {
+            const msg = err?.userMessage || err?.message || "שגיאה בהשמעה";
+            updateShauliSettingsStatus(`⚠️ ${msg}`);
+          }
+        }
+      );
+      if (ok) updateShauliSettingsStatus("✅ קול שאולי פועל חלק!");
+    });
+
+    $("shauliStopBtn")?.addEventListener("click", () => {
+      window.ShauliTts.stop();
+      stopSpeaking();
+      updateShauliSettingsStatus("⏹️ השמעה הופסקה.");
+    });
+  }
+
+  // ---------- אופי וסגנון דיבור מותאם אישית של ג'יחרי (Custom Prompt) ----------
+  function updatePersonaSettingsStatus() {
+    if (!window.GihariAgent) return;
+    const p = window.GihariAgent.getCustomPersona();
+    const ta = $("gihariPersonaInput");
+    if (ta && document.activeElement !== ta) ta.value = p;
+    const badge = $("gihariPersonaBadge");
+    if (badge) {
+      badge.textContent = p ? "מותאם אישית ✅" : "ברירת מחדל";
+      badge.classList.toggle("is-connected", !!p);
+    }
+    const statusEl = $("gihariPersonaStatus");
+    if (statusEl) {
+      statusEl.textContent = p
+        ? `✅ אופי מותאם פעיל (${p.length} תווים) – כל תשובה של ג'יחרי תעבור דרך הפרומפט הזה.`
+        : "כרגע ג'יחרי מדבר בסגנון הרגיל. אפשר לכתוב כאן כל אופי וסגנון דיבור שתרצה.";
+    }
+  }
+
+  function initPersonaSettingsBox() {
+    const card = $("settingsGihariPersonaCard");
+    if (!card || card.dataset.bound || !window.GihariAgent) return;
+    card.dataset.bound = "1";
+    const ta = $("gihariPersonaInput");
+    updatePersonaSettingsStatus();
+
+    const syncPersonaToCloud = (val) => {
+      try {
+        if (typeof window._saveGihariPersonaToFirebase === "function") {
+          window._saveGihariPersonaToFirebase(val);
+        }
+      } catch {}
+    };
+
+    $("gihariPersonaSave")?.addEventListener("click", () => {
+      const saved = window.GihariAgent.setCustomPersona(ta?.value || "");
+      syncPersonaToCloud(saved);
+      updatePersonaSettingsStatus();
+      try { showToast(saved ? "🎭 אופי הדיבור של ג'יחרי נשמר!" : "אופי הדיבור אופס לברירת מחדל", 2500); } catch {}
+    });
+
+    $("gihariPersonaReset")?.addEventListener("click", () => {
+      window.GihariAgent.setCustomPersona("");
+      if (ta) ta.value = "";
+      syncPersonaToCloud("");
+      updatePersonaSettingsStatus();
+      try { showToast("אופי הדיבור אופס לברירת מחדל", 2200); } catch {}
+    });
+  }
+
   // ---------- כתובות בית/עבודה לחישוב נסיעות ----------
   function updateTravelPlacesStatus() {
     const tr = window.BNTravel;
@@ -855,6 +1047,8 @@
     if ("speechSynthesis" in window) { try { window.speechSynthesis.getVoices(); } catch {} }
     wrapExisting();
     initSettingsAiBox();
+    initShauliSettingsBox();
+    initPersonaSettingsBox();
     initTravelPlacesBox();
     buildFab();
     setTimeout(scanProblems, 4000);
@@ -867,7 +1061,8 @@
     submit,
     speak,
     stopSpeaking,
-    openAiSettings: openAiSettingsInApp
+    openAiSettings: openAiSettingsInApp,
+    refreshPersonaUI: updatePersonaSettingsStatus
   };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(init, 0));

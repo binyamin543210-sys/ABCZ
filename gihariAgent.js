@@ -11,6 +11,7 @@
 
   const LS_KEY = "bnapp_gihari_ai_key";
   const LS_MODEL = "bnapp_gihari_ai_model";
+  const LS_PERSONA = "bnapp_gihari_custom_persona";
   const DEFAULT_MODEL = "gemini-3.5-flash-lite";
   const API = "https://generativelanguage.googleapis.com/v1beta/models/";
   const MAX_STEPS = 7;
@@ -21,6 +22,16 @@
   const getKey = () => { try { return localStorage.getItem(LS_KEY) || ""; } catch { return ""; } };
   const setKey = (k) => { try { localStorage.setItem(LS_KEY, String(k || "").trim()); } catch {} };
   const getModel = () => { try { return localStorage.getItem(LS_MODEL) || DEFAULT_MODEL; } catch { return DEFAULT_MODEL; } };
+  const getCustomPersona = () => { try { return String(localStorage.getItem(LS_PERSONA) || "").trim(); } catch { return ""; } };
+  const setCustomPersona = (p) => {
+    const clean = String(p || "").trim().slice(0, 1500);
+    try {
+      if (clean) localStorage.setItem(LS_PERSONA, clean);
+      else localStorage.removeItem(LS_PERSONA);
+    } catch {}
+    history = [];
+    return clean;
+  };
 
   function systemPrompt() {
     const now = GihariTools.ilNow();
@@ -29,9 +40,22 @@
     let heb = "";
     try { heb = new Hebcal.HDate(now).toString("h"); } catch {}
     const who = state.currentUser === "nana" ? "ננה" : (state.currentUser === "shared" ? "משותף" : "בנימין");
-    return [
+    const customPersona = getCustomPersona();
+    const shauliOn = Boolean(window.ShauliTts && typeof window.ShauliTts.isActive === "function" && window.ShauliTts.isActive());
+    const lines = [
       "אתה ג'יחרי – העוזר האישי הקולי של בנימין וננה באפליקציית BNAPP.",
       "דבר תמיד בעברית טבעית, קצרה, חמה וברורה (משפט או שניים), כי התשובה מוקראת בקול. בלי אימוג'ים ובלי סימני markdown כמו כוכביות.",
+    ];
+    if (customPersona) {
+      lines.push(
+        "אופי וסגנון דיבור מותאם אישית (עקוב אחרי האופי והסגנון הבאים בכל תשובה, תוך שמירה על תשובות קצרות וברורות להקראה קולית וביצוע מדויק של כל הכלים):",
+        customPersona
+      );
+    }
+    if (shauliOn) {
+      lines.push("התשובה מוקראת בקול שאולי – העדף לכתוב שעות ומספרים במילים בעברית (למשל 'בעוד עשר דקות', 'בשעה שלוש וחצי') ושמור על תשובה מתחת ל-500 תווים.");
+    }
+    lines.push(
       `המשתמש הפעיל כרגע: ${who} (${state.currentUser}). אזור זמן: Asia/Jerusalem.`,
       `היום יום ${GihariTools.DAY_NAMES[now.getDay()]}, ${dk}, השעה ${hm}${heb ? `, ${heb}` : ""}.`,
       "יש לך גישה מלאה ושליטה בכל חלקי האפליקציה דרך הכלים שלך:",
@@ -47,11 +71,13 @@
       "תאריכים לכלים בפורמט YYYY-MM-DD (או 'undated' למשימה ללא תאריך). חשב תאריכים יחסיים כמו 'מחר' או 'יום חמישי' לפי התאריך של היום.",
       "אם חסר פרט הכרחי (למשל סכום להוצאה או שעה לפגישה), שאל שאלה קצרה אחת שמסתיימת בסימן שאלה.",
       "אל תפעיל מחיקה בלי שהמשתמש ביקש למחוק. אחרי ביצוע פעולה אשר בקצרה מה נעשה."
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 
   async function callGemini(contents) {
     const key = getKey();
+    const hasCustomPersona = Boolean(getCustomPersona());
     const res = await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -59,7 +85,7 @@
         systemInstruction: { parts: [{ text: systemPrompt() }] },
         contents,
         tools: [{ functionDeclarations: GihariTools.declarations }],
-        generationConfig: { temperature: 0.25 }
+        generationConfig: { temperature: hasCustomPersona ? 0.55 : 0.25 }
       })
     });
     if (!res.ok) {
@@ -312,6 +338,8 @@
     getKey,
     setKey,
     getModel,
+    getCustomPersona,
+    setCustomPersona,
     resetChat: () => { history = []; },
     hasKey: () => !!getKey()
   };
