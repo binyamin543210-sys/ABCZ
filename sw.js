@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-19-shauli-tts-and-persona';
+const CACHE_NAME = 'bnapp-v4-22-routine-manual-edit';
 const FIRED_REMINDERS_CACHE = 'bnapp-fired-reminders-v1';
 const FIRED_REMINDERS_URL = '/__bnapp_fired_reminders__.json';
 const swTimers = new Map();

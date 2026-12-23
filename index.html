@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V4.19</title>
+  <title>BNAPP V4.22</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -32,8 +32,8 @@
   
   <!-- Singers Profiles + App -->
   <script defer src="singersProfiles.js?v=v417"></script>
-  <script defer src="travel.js?v=v417"></script>
-  <script defer src="app.js?v=v419"></script>
+  <script defer src="travel.js?v=v422"></script>
+  <script defer src="app.js?v=v422"></script>
   <script defer src="statsTopics.js?v=v417"></script>
   <script defer src="finance.js?v=v418"></script>
   <script defer src="weeklySummary.js?v=v417"></script>
@@ -41,8 +41,8 @@
   <script defer src="taskAutoArrange.js?v=v417"></script>
   <script defer src="shauliTts.js?v=v419"></script>
   <script defer src="gihariTools.js?v=v417"></script>
-  <script defer src="gihariAgent.js?v=v419"></script>
-  <script defer src="gihariUI.js?v=v419"></script>
+  <script defer src="gihariAgent.js?v=v422"></script>
+  <script defer src="gihariUI.js?v=v422"></script>
 </head>
 
 <body>
@@ -328,10 +328,10 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.19)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.22)</span>
             </div>
             <div class="widget-showcase-sub">
-              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.19:</strong> חיבור קול שאולי (Tailscale HTTPS) עם גיבוי אוטומטי + הגדרת אופי וסגנון דיבור מותאם אישית לג'יחרי!
+              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.22:</strong> תיקוני נסיעות וסטטיסטיקה, סנכרון מטרות (יעד הושג רק ב-100%), זיהוי סיום דיבור מהיר יותר בג'יחרי, הזזה חכמה של מקלחת/ארוחה, ושליטה ידנית בשעות השגרה של כל יום (כפתור ⚙️ שגרה).
             </div>
             <div class="notif-grid" style="margin-top:6px; grid-template-columns: 1fr;">
               <button type="button" id="btnSettingsForceUpdate" class="primary-pill full-width">🔄 עדכן עכשיו לגרסה החדשה (סנכרון מיידי)</button>
@@ -677,6 +677,7 @@
         <button id="btnDayStatusVacation" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום חופש">🏖️ חופש</button>
         <button id="btnDayStatusSick" type="button" class="ghost-pill small day-status-toggle-btn" title="הגדר/בטל יום מחלה">🤒 מחלה</button>
         <button id="btnDayStatusDuty" type="button" class="ghost-pill small day-status-toggle-btn hidden" title="סמן/בטל תורנות (בנימין)">🛡️ תורן</button>
+        <button id="btnDayRoutineEdit" type="button" class="ghost-pill small day-status-toggle-btn" title="שליטה בשעות העבודה, השינה, המקלחת והארוחות של היום">⚙️ שגרה</button>
         <button id="btnDayRollover" type="button" class="ghost-pill small rollover-btn hidden">⏭️ העבר שלא בוצעו</button>
         <button id="btnToggleDayWeather" class="ghost-pill small">מזג אוויר</button>
       </div>

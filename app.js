@@ -733,7 +733,289 @@ function hasBinyaminDutyOnDate(dk) {
   } catch { return false; }
 }
 
-function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
+// =========================================================
+// 🚿🍽️ הזזה חכמה של מקלחת/ארוחה כשיש אירוע באותו זמן (לכל אדם בנפרד)
+// - אירוע שחופף לעבודה/שינה וכו' לא מזיז אותן: הסטטיסטיקה מורידה מהשגרה את הזמן החופף (ציר זמן)
+// - מקלחת: עדיפות ל-22:00, אחרת הזמן הפנוי הקרוב ביותר אליו
+// - ארוחה: עוגנים 15:00 ו-20:00 (ארוחה ראשונה ב-10:00 + כל 5 שעות), אחרת הקרוב ביותר
+// - אם הפער מהמועדף גדול מדי – נשאלת שאלה עם כמה אפשרויות (נשמר ב-settings/routineOverrides)
+// =========================================================
+const MOVABLE_ROUTINE_KEYS = new Set(["def_meal", "def_shower_nana", "def_shower_binyamin"]);
+const ROUTINE_SHIFT_RULES = {
+  def_meal: { ideals: [15 * 60, 20 * 60], lo: 12 * 60 + 30, hi: 21 * 60 + 30, ignoreWork: false },
+  def_shower_nana: { ideals: [22 * 60], lo: 6 * 60, hi: 23 * 60 + 50, ignoreWork: false },
+  def_shower_binyamin: { ideals: [22 * 60], lo: 6 * 60, hi: 23 * 60 + 50, ignoreWork: false }
+};
+const ROUTINE_ASK_THRESHOLD_MIN = 60; // רחוק יותר מזה מהזמן המועדף = לא בטוח → שואלים
+const routinePendingAsks = new Map();
+
+function getRoutineOverrides() {
+  let local = {};
+  try { local = JSON.parse(localStorage.getItem("bnapp_routine_overrides") || "{}") || {}; } catch {}
+  const cloud = state?.settings?.routineOverrides || {};
+  const out = { ...local };
+  Object.keys(cloud).forEach((dk) => { out[dk] = { ...(out[dk] || {}), ...(cloud[dk] || {}) }; });
+  return out;
+}
+
+function collectRoutineBlockers(dk, owners, specs, specKey) {
+  const trigger = [];
+  const fixed = [];
+  const dayObj = state?.cache?.events?.[dk] || {};
+  Object.entries(dayObj).forEach(([id, ev]) => {
+    try {
+      if (!ev || isDefaultEvent(ev) || !ev.startTime) return;
+      if (/תורן|תורנות/.test(String(ev.title || ""))) return;
+      if (!owners.has(ev.owner || "shared")) return;
+      if (shouldSuppressEventOnDate(ev, dk)) return;
+      if (shouldHideRecurringParentOnDate(ev, id, dk, dayObj)) return;
+      const s = Math.max(0, Math.min(1439, timeToMinutes(ev.startTime)));
+      const d = getEffectiveDurationMinutes(ev) || 60;
+      trigger.push([s, Math.min(1440, s + Math.max(5, d))]);
+    } catch {}
+  });
+  try {
+    if (window.BNTravel?.getTravelBlocks) {
+      owners.forEach((o) => {
+        window.BNTravel.getTravelBlocks(dk, o).forEach((b) => {
+          const s = Math.max(0, b.start), e = Math.min(1440, b.end);
+          if (e > s) trigger.push([s, e]);
+        });
+      });
+    }
+  } catch {}
+  const rule = ROUTINE_SHIFT_RULES[specKey] || {};
+  (specs || []).forEach((sp) => {
+    if (sp.key === specKey || !owners.has(sp.owner)) return;
+    if (sp.key === "def_work" && rule.ignoreWork) return;
+    fixed.push([timeToMinutes(sp.startTime), timeToMinutes(sp.endTime)]);
+  });
+  return { trigger, all: trigger.concat(fixed) };
+}
+
+function routineOverlaps(a0, a1, list) {
+  return list.some(([b0, b1]) => a0 < b1 && b0 < a1);
+}
+
+function shiftRoutineSpecs(specs, dk, viewer) {
+  if (!dk || !state?.cache?.events) return specs;
+  const todayKey = dateKeyFromDate(new Date());
+  const overrides = getRoutineOverrides()[dk] || {};
+  const result = specs.map((s) => ({ ...s }));
+  const order = ["def_meal", "def_shower_nana", "def_shower_binyamin"];
+
+  order.forEach((key) => {
+    const idx = result.findIndex((s) => s.key === key);
+    if (idx < 0) return;
+    const sp = result[idx];
+    if (sp.manual) return; // המשתמש קבע שעה ידנית ליום הזה – לא נוגעים
+    const rule = ROUTINE_SHIFT_RULES[key];
+    const owners = new Set([sp.owner]);
+    if (viewer && viewer !== "shared") { owners.add(viewer); owners.add("shared"); }
+    if (sp.owner !== "shared" && viewer && viewer !== sp.owner) return; // מקלחת של אדם אחר לא רלוונטית לצופה
+    const s0 = timeToMinutes(sp.startTime);
+    const dur = Math.max(5, timeToMinutes(sp.endTime) - s0);
+    const others = result.filter((r) => r.key !== key);
+    const { trigger, all } = collectRoutineBlockers(dk, owners, others, key);
+    const askKey = `${dk}|${key}`;
+
+    if (!routineOverlaps(s0, s0 + dur, trigger)) { routinePendingAsks.delete(askKey); return; }
+
+    // בחירה קודמת של המשתמש (אם עדיין פנויה)
+    const ov = overrides[key];
+    if (ov && /^\d{2}:\d{2}$/.test(ov)) {
+      const o0 = timeToMinutes(ov);
+      if (!routineOverlaps(o0, o0 + dur, all)) {
+        routinePendingAsks.delete(askKey);
+        result[idx] = { ...sp, startTime: ov, endTime: minutesToTime(o0 + dur) };
+        return;
+      }
+    }
+
+    const cands = [];
+    for (let t = rule.lo; t + dur <= rule.hi; t += 5) {
+      if (routineOverlaps(t, t + dur, all)) continue;
+      const score = Math.min(...rule.ideals.map((i) => Math.abs(t - i)));
+      cands.push({ t, score, orig: Math.abs(t - s0) });
+    }
+    if (!cands.length) { routinePendingAsks.delete(askKey); return; } // אין מקום – נשאר, הסטטיסטיקה תפחית חפיפה
+    cands.sort((a, b) => a.score - b.score || a.orig - b.orig);
+    const best = cands[0];
+    result[idx] = { ...sp, startTime: minutesToTime(best.t), endTime: minutesToTime(best.t + dur) };
+
+    const unsure = best.score > ROUTINE_ASK_THRESHOLD_MIN;
+    const askable = !viewer && dk >= todayKey && (sp.owner === "shared" || sp.owner === state.currentUser);
+    if (unsure && askable) {
+      const picked = [best];
+      for (const c of cands) {
+        if (picked.length >= 3) break;
+        if (picked.every((p) => Math.abs(p.t - c.t) >= 45)) picked.push(c);
+      }
+      routinePendingAsks.set(askKey, {
+        dk, key, title: sp.title, dur,
+        options: picked.map((p) => minutesToTime(p.t)).sort()
+      });
+    } else {
+      routinePendingAsks.delete(askKey);
+    }
+  });
+  return result;
+}
+
+function getRoutineManual() {
+  let local = {};
+  try { local = JSON.parse(localStorage.getItem("bnapp_routine_manual") || "{}") || {}; } catch {}
+  const cloud = state?.settings?.routineManual;
+  return cloud && typeof cloud === "object" ? { ...local, ...cloud } : local;
+}
+
+async function saveRoutineManualDay(dk, dayObj) {
+  const all = { ...getRoutineManual() };
+  if (dayObj && Object.keys(dayObj).length) all[dk] = dayObj; else delete all[dk];
+  state.settings.routineManual = all;
+  try { localStorage.setItem("bnapp_routine_manual", JSON.stringify(all)); } catch {}
+  try { await set(ref(db, `settings/routineManual/${dk}`), dayObj && Object.keys(dayObj).length ? dayObj : null); }
+  catch (e) { console.warn("routineManual save failed", e); }
+  try { await ensureDefaultDayEvents(parseDateKey(dk)); } catch {}
+  try { renderCalendar(); } catch {}
+  try { if (!el("dayModal")?.classList.contains("hidden") && state.ui.openDayKey) renderDayEvents(state.ui.openDayKey); } catch {}
+  try { updateStats(); } catch {}
+}
+
+const ROUTINE_ICONS = { def_sleep: "😴", def_prep: "🧴", def_drive_work: "🚗", def_work: "💼", def_drive_home: "🚗", def_cook: "🍳", def_poop: "🚽", def_tidy: "🧹", def_meal: "🍽️", def_dishes: "🧽", def_shower_nana: "🚿", def_shower_binyamin: "🚿" };
+
+function openRoutineEditor(dk) {
+  try {
+    if (document.getElementById("routineEditorSheet")) return;
+    const d = parseDateKey(dk);
+    const specs = getDailyRoutineSpecsForDay(d.getDay(), dk)
+      .filter((s) => s.owner === "shared" || s.owner === state.currentUser);
+    const wrap = document.createElement("div");
+    wrap.id = "routineEditorSheet";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;direction:rtl;";
+    const sheet = document.createElement("div");
+    sheet.style.cssText = "width:100%;max-width:480px;max-height:82vh;display:flex;flex-direction:column;background:var(--card-bg,#1f2937);color:var(--text,#fff);border-radius:20px 20px 0 0;padding:16px 14px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.4);";
+    const head = document.createElement("div");
+    head.style.cssText = "font-weight:700;margin-bottom:8px;";
+    head.textContent = `⚙️ שגרת היום – ${formatDateHeShort(dk)}`;
+    const list = document.createElement("div");
+    list.style.cssText = "overflow-y:auto;flex:1;";
+    const manualNow = getRoutineManual()[dk] || {};
+    const rows = specs.map((s) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;gap:6px;margin:6px 0;";
+      const lbl = document.createElement("div");
+      lbl.style.cssText = "flex:1;font-size:.9rem;";
+      lbl.textContent = `${ROUTINE_ICONS[s.key] || "•"} ${s.title}${manualNow[s.key] ? " ✎" : ""}`;
+      const a = document.createElement("input"); a.type = "time"; a.value = s.startTime;
+      const sep = document.createElement("span"); sep.textContent = "–";
+      const b = document.createElement("input"); b.type = "time"; b.value = s.endTime;
+      row.append(lbl, a, sep, b);
+      list.appendChild(row);
+      return { s, a, b };
+    });
+    const msg = document.createElement("div");
+    msg.style.cssText = "color:#f87171;font-size:.8rem;min-height:1em;margin-top:4px;";
+    const btns = document.createElement("div");
+    btns.style.cssText = "display:flex;gap:8px;margin-top:10px;";
+    const save = document.createElement("button");
+    save.type = "button"; save.className = "primary-pill"; save.style.flex = "1"; save.textContent = "שמור";
+    const reset = document.createElement("button");
+    reset.type = "button"; reset.className = "ghost-pill"; reset.textContent = "↺ איפוס יום";
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.className = "ghost-pill"; cancel.textContent = "סגור";
+    btns.append(save, reset, cancel);
+    sheet.append(head, list, msg, btns);
+    wrap.appendChild(sheet);
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    cancel.onclick = close;
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    reset.onclick = async () => { close(); await saveRoutineManualDay(dk, null); showToast("שגרת היום אופסה", 2200); };
+    save.onclick = async () => {
+      const next = { ...manualNow };
+      for (const { s, a, b } of rows) {
+        if (!a.value || !b.value) { msg.textContent = `חסרה שעה ב"${s.title}"`; return; }
+        if (timeToMinutes(b.value) <= timeToMinutes(a.value)) { msg.textContent = `ב"${s.title}" שעת הסיום חייבת להיות אחרי ההתחלה`; return; }
+        if (a.value !== s.startTime || b.value !== s.endTime) next[s.key] = { startTime: a.value, endTime: b.value };
+      }
+      close();
+      await saveRoutineManualDay(dk, next);
+      showToast("שגרת היום עודכנה", 2200);
+    };
+  } catch (e) { console.warn("openRoutineEditor failed", e); }
+}
+
+async function saveRoutineOverride(dk, key, time) {
+  try {
+    const all = getRoutineOverrides();
+    all[dk] = { ...(all[dk] || {}), [key]: time };
+    state.settings.routineOverrides = all;
+    try { localStorage.setItem("bnapp_routine_overrides", JSON.stringify(all)); } catch {}
+    try { await set(ref(db, `settings/routineOverrides/${dk}/${key}`), time); } catch (e) { console.warn("routineOverride save failed", e); }
+    routinePendingAsks.delete(`${dk}|${key}`);
+    await ensureDefaultDayEvents(parseDateKey(dk));
+    try { renderCalendar(); } catch {}
+    try { if (!el("dayModal")?.classList.contains("hidden") && state.ui.openDayKey) renderDayEvents(state.ui.openDayKey); } catch {}
+    try { updateStats(); } catch {}
+  } catch (e) { console.warn("saveRoutineOverride", e); }
+}
+
+let _routineAskTimer = null;
+let _routineAskOpen = false;
+function scheduleRoutineAskPrompt() {
+  clearTimeout(_routineAskTimer);
+  _routineAskTimer = setTimeout(showRoutineAskIfNeeded, 900);
+}
+
+function showRoutineAskIfNeeded() {
+  try {
+    if (_routineAskOpen || document.hidden || !routinePendingAsks.size) return;
+    let asked = {};
+    try { asked = JSON.parse(localStorage.getItem("bnapp_routine_asked") || "{}") || {}; } catch {}
+    const entry = Array.from(routinePendingAsks.values()).find((a) => !asked[`${a.dk}|${a.key}|${a.options.join(",")}`]);
+    if (!entry) return;
+    const sig = `${entry.dk}|${entry.key}|${entry.options.join(",")}`;
+    _routineAskOpen = true;
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;direction:rtl;";
+    const sheet = document.createElement("div");
+    sheet.style.cssText = "width:100%;max-width:480px;background:var(--card-bg,#1f2937);color:var(--text,#fff);border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.4);";
+    const title = document.createElement("div");
+    title.style.cssText = "font-weight:700;margin-bottom:6px;";
+    title.textContent = `⏰ ${entry.title} – ${formatDateHeShort(entry.dk)}`;
+    const sub = document.createElement("div");
+    sub.style.cssText = "font-size:.85rem;opacity:.8;margin-bottom:12px;";
+    sub.textContent = "יש אירוע באותו זמן. באיזו שעה להעביר?";
+    sheet.append(title, sub);
+    const close = (mark) => {
+      if (mark) { asked[sig] = 1; try { localStorage.setItem("bnapp_routine_asked", JSON.stringify(asked)); } catch {} }
+      wrap.remove();
+      _routineAskOpen = false;
+      scheduleRoutineAskPrompt();
+    };
+    entry.options.forEach((t) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "primary-pill";
+      b.style.cssText = "width:100%;margin:4px 0;padding:12px;";
+      b.textContent = t;
+      b.onclick = async () => { close(true); await saveRoutineOverride(entry.dk, entry.key, t); };
+      sheet.appendChild(b);
+    });
+    const skip = document.createElement("button");
+    skip.type = "button";
+    skip.className = "ghost-pill";
+    skip.style.cssText = "width:100%;margin:4px 0;padding:10px;";
+    skip.textContent = "השאר את ההצעה האוטומטית";
+    skip.onclick = () => close(true);
+    sheet.appendChild(skip);
+    wrap.appendChild(sheet);
+    document.body.appendChild(wrap);
+  } catch (e) { _routineAskOpen = false; console.warn("routine ask failed", e); }
+}
+
+function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey, viewer) {
   const specs = getBaseDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey);
   const isKey = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
   let dk = null;
@@ -741,8 +1023,21 @@ function getDailyRoutineSpecsForDay(dayOrDate, maybeDateOrKey) {
   else if (isKey(dayOrDate)) dk = dayOrDate;
   if (maybeDateOrKey instanceof Date) dk = dateKeyFromDate(maybeDateOrKey);
   else if (isKey(maybeDateOrKey)) dk = maybeDateOrKey;
-  if (!dk || !hasBinyaminDutyOnDate(dk)) return specs;
-  return specs.map((s) => (s.key === "def_shower_binyamin" ? { ...s, startTime: "22:00", endTime: "22:20" } : s));
+  if (!dk) return specs;
+  const dutyBase = hasBinyaminDutyOnDate(dk)
+    ? specs.map((s) => (s.key === "def_shower_binyamin" ? { ...s, startTime: "22:00", endTime: "22:20" } : s))
+    : specs;
+  // שליטה ידנית ביום ספציפי (עבודה/שינה/מקלחת וכו') – גוברת על כל חישוב אוטומטי
+  const manualDay = getRoutineManual()[dk] || {};
+  const base = dutyBase.map((s) => {
+    const m = manualDay[s.key];
+    if (m && /^\d{2}:\d{2}$/.test(m.startTime || "") && /^\d{2}:\d{2}$/.test(m.endTime || "")
+        && timeToMinutes(m.endTime) > timeToMinutes(m.startTime)) {
+      return { ...s, startTime: m.startTime, endTime: m.endTime, manual: true };
+    }
+    return s;
+  });
+  try { return shiftRoutineSpecs(base, dk, viewer || null); } catch (e) { console.warn("shiftRoutineSpecs failed", e); return base; }
 }
 
 async function ensureDefaultDayEvents(date) {
@@ -796,6 +1091,7 @@ async function ensureDefaultDayEvents(date) {
       await update(ref(db), dbUpdates);
     } catch {}
   }
+  try { if (routinePendingAsks.size) scheduleRoutineAskPrompt(); } catch {}
 }
 // --- יצירת אירועי ברירת מחדל לכל ימי החודש המוצג ---
 async function preloadDefaultEventsForVisibleMonth() {
@@ -1382,7 +1678,7 @@ async function toggleDutyDay(dateKey) {
 
 // שגרה יומית מותאמת למשתמש: ביום חופש/מחלה שרלוונטי אליו נשארת רק השינה
 function getDailyRoutineSpecsForUser(day, dk, user) {
-  const specs = getDailyRoutineSpecsForDay(day, dk);
+  const specs = getDailyRoutineSpecsForDay(day, dk, user);
   if (dk && getDayStatus(dk, user)) {
     return specs.filter((s) => s.key === "def_sleep");
   }
@@ -3591,6 +3887,10 @@ function refreshDayModalStatusUI(date) {
     btnDuty.onclick = () => toggleDutyDay(dateKey);
   }
 
+  // ⚙️ שליטה בשעות השגרה של היום (עבודה/שינה/מקלחת וכו')
+  const btnRoutine = el("btnDayRoutineEdit");
+  if (btnRoutine) btnRoutine.onclick = () => openRoutineEditor(dateKey);
+
   const badgeEl = el("dayModalHolidayBadge");
   if (badgeEl) {
     badgeEl.className = "day-modal-holiday-badge hidden";
@@ -4402,6 +4702,7 @@ async function handleEditFormSubmit(ev) {
     recurringMonthDays: data.recurring === "custom" ? customRule.monthDays : null,
     recurringCustomText: data.recurring === "custom" ? (data.recurringCustomText || "").trim() : null,
     goalTitle: (data.goalTitle || "").trim() || null,
+    goalId: resolveGoalIdByTitle(data.owner, data.goalTitle),
     urgency: data.urgency || "none"
   };
 
@@ -5433,6 +5734,17 @@ function initFirebaseListeners() {
         localStorage.setItem("bnapp_special_events", JSON.stringify(settings.specialEvents));
       } catch {}
       renderSpecialCountdownsBar();
+    }
+    if (settings.routineManual && typeof settings.routineManual === "object") {
+      state.settings.routineManual = settings.routineManual;
+      try { localStorage.setItem("bnapp_routine_manual", JSON.stringify(settings.routineManual)); } catch {}
+    } else if (state.settings.routineManual && Object.keys(state.settings.routineManual).length) {
+      state.settings.routineManual = {};
+      try { localStorage.removeItem("bnapp_routine_manual"); } catch {}
+    }
+    if (settings.routineOverrides && typeof settings.routineOverrides === "object") {
+      state.settings.routineOverrides = settings.routineOverrides;
+      try { localStorage.setItem("bnapp_routine_overrides", JSON.stringify(settings.routineOverrides)); } catch {}
     }
     if (settings.dutyDays && typeof settings.dutyDays === "object") {
       state.settings.dutyDays = settings.dutyDays;
@@ -8414,9 +8726,18 @@ function computeStatsForDatesList(dates, user) {
       const travelEvents = [];
       const physicalBusy = new Uint8Array(1440);
       dayItems.forEach((ev) => {
-        if (!ev || !ev.startTime || isDefaultEvent(ev) || !isEventRelevantForStats(ev, user)) return;
+        if (!ev || isDefaultEvent(ev) || !isEventRelevantForStats(ev, user)) return;
         if (ev.dateKey && ev.dateKey !== "undated" && shouldSuppressEventOnDate(ev, ev.dateKey)) return;
         if (!(ev.completed || ev.completedAt)) return;
+        // משימה/אירוע בלי שעת התחלה: אין מיקום על ציר הזמן – הנסיעה נספרת כסכום דקות
+        if (!ev.startTime) {
+          const untimedTravel = (Number(ev.travelToMinutes) || 0) + (Number(ev.travelFromMinutes) || 0);
+          if (untimedTravel > 0) {
+            extraTravelMinutes += untimedTravel;
+            addBreakdownItem("נסיעות", { ...ev, title: `נסיעה: ${ev.title || ""}` }, untimedTravel, false);
+          }
+          return;
+        }
         let d = getEffectiveDurationMinutes(ev);
         if (d <= 0) d = 60;
         const s = Math.max(0, Math.min(1439, timeToMinutes(ev.startTime)));
@@ -8498,49 +8819,91 @@ function computeStats({ user, range }) {
   return computeStatsForDatesList(dates, user);
 }
 
+// ===== Single Source of Truth: חישוב התקדמות מטרה (מסך סטטיסטיקה + מסך פירוט) =====
+// יעד הושג רק כש-pct >= 100. שעות "בוצעו" נספרות אך ורק ממשימות/אירועים שסומנו כבוצעו.
+function computeGoalProgress(g, dates, owner, stats) {
+  const weeks = Math.max(1 / 7, (dates.length || 1) / 7);
+  const targetHours = Number(((Number(g.weeklyHours) || 0) * weeks).toFixed(1));
+  const completedItems = [];
+  const uncompletedItems = [];
+  const seen = new Set();
+  const goalId = g._id || g.id || null;
+
+  const pushItem = (ev, id, dk) => {
+    const durMins = Math.max(15, getEffectiveDurationMinutes(ev) || 60);
+    const item = { ...ev, _id: id, dateKey: dk, durMins, durHours: durMins / 60 };
+    if (ev.completed || ev.completedAt) completedItems.push(item);
+    else uncompletedItems.push(item);
+  };
+
+  dates.forEach((d) => {
+    const dk = dateKeyFromDate(d);
+    const dayEvents = state.cache.events?.[dk] || {};
+    Object.entries(dayEvents).forEach(([id, ev]) => {
+      if (!ev) return;
+      if (shouldHideRecurringParentOnDate(ev, id, dk, dayEvents)) return;
+      if (!isEventRelevantForUser(ev, owner)) return;
+      if (isDefaultEvent(ev)) return;
+      if (!doesItemMatchGoal(ev, g.title, goalId)) return;
+      const key = `${dk}/${id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      pushItem(ev, id, dk);
+    });
+  });
+
+  const rangeKeys = new Set(dates.map((d) => dateKeyFromDate(d)));
+  Object.entries(state.cache.events?.undated || {}).forEach(([id, ev]) => {
+    if (!ev || !isEventRelevantForUser(ev, owner)) return;
+    if (!doesItemMatchGoal(ev, g.title, goalId)) return;
+    const isDone = Boolean(ev.completed || ev.completedAt);
+    if (isDone) {
+      // משימה ללא תאריך נספרת רק אם הושלמה בטווח הנבחר
+      if (!ev.completedAt || !rangeKeys.has(dateKeyFromDate(new Date(ev.completedAt)))) return;
+    }
+    pushItem(ev, id, "undated");
+  });
+
+  const normGoal = normalizeStatCategoryTitle(g.title);
+  let doneHours = completedItems.reduce((acc, it) => acc + it.durHours, 0);
+  // קטגוריות מערכת (שינה/עבודה/...) מחושבות מהשגרה היומית – לא ממשימות
+  if (stats) {
+    if (normGoal === "שינה") doneHours = stats.sleepMinutes / 60;
+    else if (normGoal === "התארגנות") doneHours = (stats.prepMinutes || 0) / 60;
+    else if (normGoal === "נסיעות") doneHours = (stats.travelMinutes || 0) / 60;
+    else if (normGoal === "עבודה") doneHours = stats.workMinutes / 60;
+    else if (normGoal === "אוכל ומקלחות" || normGoal === "אוכל ומקלחת") doneHours = stats.foodShowerMinutes / 60;
+    else if (normGoal === "זמן פנוי") doneHours = stats.freeMinutes / 60;
+  }
+
+  const uncompletedHours = uncompletedItems.reduce((acc, it) => acc + it.durHours, 0);
+  const rawPct = targetHours > 0 ? (doneHours / targetHours) * 100 : 0;
+  const pct = Math.min(100, Math.round(rawPct));
+  const achieved = targetHours > 0 && rawPct >= 100 - 1e-6;
+  const missingHours = Math.max(0, Number((targetHours - doneHours).toFixed(1)));
+
+  return { targetHours, doneHours, uncompletedHours, completedItems, uncompletedItems, pct, achieved, missingHours };
+}
+
 function computeTargetStatuses(stats) {
   const results = [];
-  const weeks = Math.max(1 / 7, (stats.totalDays || 1) / 7);
-  const userGoals = state.goals?.[state.currentUser] || {};
+  const owner = state.currentUser;
+  const dates = stats.dates && stats.dates.length ? stats.dates : getStatsDates(state.statsRange || "week");
+  const userGoals = state.goals?.[owner] || {};
 
-  Object.values(userGoals).forEach((g) => {
-    if (!g || !g.title || !g.weeklyHours) return;
-
-    let actualHours = 0;
-    const normGoal = normalizeStatCategoryTitle(g.title);
-
-    if (normGoal === "שינה") {
-      actualHours = stats.sleepMinutes / 60;
-    } else if (normGoal === "התארגנות") {
-      actualHours = (stats.prepMinutes || 0) / 60;
-    } else if (normGoal === "נסיעות") {
-      actualHours = (stats.travelMinutes || 0) / 60;
-    } else if (normGoal === "עבודה") {
-      actualHours = stats.workMinutes / 60;
-    } else if (normGoal === "אוכל ומקלחות" || normGoal === "אוכל ומקלחת") {
-      actualHours = stats.foodShowerMinutes / 60;
-    } else if (normGoal === "זמן פנוי") {
-      actualHours = stats.freeMinutes / 60;
-    } else {
-      actualHours = (stats.otherMap[normGoal] || 0) / 60;
-    }
-
-    const target = Number((g.weeklyHours * weeks).toFixed(1));
-    const diff = actualHours - target;
-    const pct = target > 0 ? Math.min(100, Math.round((actualHours / target) * 100)) : 100;
-
-    let status = "ok";
-    if (diff < -0.25) status = "low";
-    if (diff > 0.25) status = "high";
-
+  Object.entries(userGoals).forEach(([goalId, g0]) => {
+    if (!g0 || !g0.title || !g0.weeklyHours) return;
+    const g = { ...g0, _id: goalId };
+    const p = computeGoalProgress(g, dates, owner, stats);
+    const diff = p.doneHours - p.targetHours;
     results.push({
       title: g.title,
-      actualHours: Number(actualHours.toFixed(1)),
-      targetHours: target,
+      actualHours: Number(p.doneHours.toFixed(1)),
+      targetHours: p.targetHours,
       weeklyHours: g.weeklyHours,
-      pct,
+      pct: p.pct,
       diff,
-      status
+      status: p.achieved ? (diff > 0.25 ? "high" : "ok") : "low"
     });
   });
 
@@ -9563,8 +9926,23 @@ function openGoalsModal(opts = {}) {
   }
 }
 
-function doesItemMatchGoal(ev, goalTitle) {
+function resolveGoalIdByTitle(owner, title) {
+  const t = String(title || "").trim();
+  if (!t) return null;
+  const pools = [state.goals?.[owner], state.goals?.[state.currentUser]];
+  for (const pool of pools) {
+    for (const [id, g] of Object.entries(pool || {})) {
+      if (g && String(g.title || "").trim() === t) return id;
+    }
+  }
+  return null;
+}
+
+// התאמה למטרה: קודם לפי goalId/goalTitle מפורש (מדויק), ורק אחר כך התאמת טקסט למשימות ישנות
+function doesItemMatchGoal(ev, goalTitle, goalId) {
   if (!ev || !ev.title || !goalTitle) return false;
+  if (goalId && ev.goalId) return ev.goalId === goalId;
+  if (ev.goalTitle) return String(ev.goalTitle).trim() === String(goalTitle).trim();
   if (/sels/i.test(goalTitle) && isSelsEvent(ev)) {
     return true;
   }
@@ -9668,78 +10046,18 @@ function renderGoalsProgress(showMotzashBanner = false) {
   let achievedGoalsCount = 0;
 
   const cardsHtml = goalEntries.map(([goalId, g]) => {
-    const targetHours = Number((g.weeklyHours * weeks).toFixed(1));
-    const completedItems = [];
-    const uncompletedItems = [];
-    const seenIds = new Set();
+    const prog = computeGoalProgress({ ...g, _id: goalId }, dates, owner, stats);
+    const { targetHours, doneHours, uncompletedHours, completedItems, uncompletedItems, pct, missingHours } = prog;
+    const achieved = prog.achieved;
 
-    dates.forEach((d) => {
-      const dk = dateKeyFromDate(d);
-      const dayEvents = state.cache.events?.[dk] || {};
-      Object.entries(dayEvents).forEach(([id, ev]) => {
-        if (!ev) return;
-        if (shouldHideRecurringParentOnDate(ev, id, dk, dayEvents)) return;
-        if (!isEventRelevantForUser(ev, owner)) return;
-        if (isDefaultEvent(ev)) return;
-        if (!doesItemMatchGoal(ev, g.title)) return;
-
-        const key = `${dk}/${id}`;
-        if (seenIds.has(key)) return;
-        seenIds.add(key);
-
-        const durMins = Math.max(15, getEffectiveDurationMinutes(ev) || 60);
-        const itemObj = {
-          ...ev,
-          _id: id,
-          dateKey: dk,
-          durMins,
-          durHours: durMins / 60
-        };
-
-        if (ev.completed || ev.completedAt) {
-          completedItems.push(itemObj);
-        } else {
-          uncompletedItems.push(itemObj);
-        }
-      });
-    });
-
-    // גם משימות ללא תאריך שתואמות למטרה
-    Object.entries(state.cache.events?.undated || {}).forEach(([id, ev]) => {
-      if (!ev || !isEventRelevantForUser(ev, owner)) return;
-      if (!doesItemMatchGoal(ev, g.title)) return;
-      const durMins = Math.max(15, getEffectiveDurationMinutes(ev) || 60);
-      const itemObj = { ...ev, _id: id, dateKey: "undated", durMins, durHours: durMins / 60 };
-      if (ev.completed || ev.completedAt) {
-        completedItems.push(itemObj);
-      } else {
-        uncompletedItems.push(itemObj);
-      }
-    });
-
-    const normGoal = normalizeStatCategoryTitle(g.title);
-    let doneHours = completedItems.reduce((acc, it) => acc + it.durHours, 0);
-    if (normGoal === "שינה") doneHours = stats.sleepMinutes / 60;
-    else if (normGoal === "עבודה") doneHours = stats.workMinutes / 60;
-    else if (normGoal === "אוכל ומקלחת") doneHours = stats.foodShowerMinutes / 60;
-    else if (normGoal === "זמן פנוי") doneHours = stats.freeMinutes / 60;
-    else if (stats.otherMap[normGoal] && stats.otherMap[normGoal] / 60 > doneHours) {
-      doneHours = stats.otherMap[normGoal] / 60;
-    }
-
-    const uncompletedHours = uncompletedItems.reduce((acc, it) => acc + it.durHours, 0);
-    const pct = targetHours > 0 ? Math.min(100, Math.round((doneHours / targetHours) * 100)) : 0;
-    const missingHours = Math.max(0, Number((targetHours - doneHours).toFixed(1)));
-
-    if (pct >= 95 || missingHours <= 0.1) achievedGoalsCount++;
+    if (achieved) achievedGoalsCount++;
 
     let statusBadge = `<span class="goal-status-badge low">❌ לא הושג (${pct}%)</span>`;
     let barColor = "linear-gradient(90deg, #f59e0b, #ef4444)";
-    if (pct >= 95 || missingHours <= 0.1) {
+    if (achieved) {
       statusBadge = `<span class="goal-status-badge ok">🏆 היעד הושג! (${pct}%)</span>`;
       barColor = "linear-gradient(90deg, #10b981, #22c55e)";
     } else if (pct >= 50) {
-      statusBadge = `<span class="goal-status-badge low">❌ לא הושג (${pct}%)</span>`;
       barColor = "linear-gradient(90deg, #3b82f6, #06b6d4)";
     }
 
@@ -9750,7 +10068,7 @@ function renderGoalsProgress(showMotzashBanner = false) {
       : 100;
 
     let tipsHtml = "";
-    if (pct >= 95 || missingHours <= 0.1) {
+    if (achieved) {
       tipsHtml = `
         <div class="goal-rec-item">✨ כל הכבוד! עמדתם ביעד של <strong>"${g.title}"</strong> (${doneHours.toFixed(1)} מתוך ${targetHours} ש׳).</div>
         <div class="goal-rec-item">🚀 <strong>טיפ לצמיחה:</strong> אם תרצו לאתגר את עצמכם בשבוע הבא, נסו להעלות את היעד השבועי ב-30 דקות.</div>

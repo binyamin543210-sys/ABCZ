@@ -15,7 +15,7 @@
   const DEFAULT_MODEL = "gemini-3.5-flash-lite";
   const API = "https://generativelanguage.googleapis.com/v1beta/models/";
   const MAX_STEPS = 7;
-  const MAX_HISTORY = 24;
+  const MAX_HISTORY = 16;
 
   let history = [];
 
@@ -75,19 +75,31 @@
     return lines.join("\n");
   }
 
+  let thinkingSupported = true; // מתבטל אוטומטית אם המודל דוחה thinkingConfig
+
   async function callGemini(contents) {
     const key = getKey();
     const hasCustomPersona = Boolean(getCustomPersona());
-    const res = await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
+    const build = (withThinking) => ({
+      systemInstruction: { parts: [{ text: systemPrompt() }] },
+      contents,
+      tools: [{ functionDeclarations: GihariTools.declarations }],
+      generationConfig: {
+        temperature: hasCustomPersona ? 0.55 : 0.25,
+        maxOutputTokens: 700,
+        ...(withThinking ? { thinkingConfig: { thinkingLevel: "minimal" } } : {})
+      }
+    });
+    const send = (withThinking) => fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt() }] },
-        contents,
-        tools: [{ functionDeclarations: GihariTools.declarations }],
-        generationConfig: { temperature: hasCustomPersona ? 0.55 : 0.25 }
-      })
+      body: JSON.stringify(build(withThinking))
     });
+    let res = await send(thinkingSupported);
+    if (res.status === 400 && thinkingSupported) {
+      thinkingSupported = false;
+      res = await send(false);
+    }
     if (!res.ok) {
       let msg = "";
       try { msg = (await res.json())?.error?.message || ""; } catch {}

@@ -20,6 +20,7 @@
 
   let busy = false;
   let rec = null;
+let listening = false;
   let fab = null;
   let ttsAudio = null;
   let ttsObjUrl = null;
@@ -554,41 +555,71 @@
     recTimer = setTimeout(stopRecording, 12000);
   }
 
+  const SILENCE_END_MS = 900;      // שקט אחרי דיבור = סיום משפט
+  const NO_SPEECH_MS = 8000;       // לא נאמר כלום = עוצרים
+  const MAX_LISTEN_MS = 20000;     // תקרה קשיחה – לעולם לא נתקעים על "מקשיב"
+  let listenSilenceTimer = null;
+  let listenMaxTimer = null;
+  let listenNoSpeechTimer = null;
+  function clearListenTimers() {
+    clearTimeout(listenSilenceTimer); clearTimeout(listenMaxTimer); clearTimeout(listenNoSpeechTimer);
+    listenSilenceTimer = listenMaxTimer = listenNoSpeechTimer = null;
+  }
+
   function listen() {
     if (busy) return;
     unlockAudio();
     if (recorder && recorder.state !== "inactive") { stopRecording(); return; }
+    // לחיצה נוספת בזמן האזנה = "סיימתי" (עוצר ושולח את מה שנקלט) ולא התחלה מחדש
+    if (rec && listening) { try { rec.stop(); } catch {} return; }
     stopSpeaking();
     if (!SR) { recordListen("הדפדפן לא תומך"); return; }
     try { rec?.abort(); } catch {}
+    clearListenTimers();
     rec = new SR();
+    const me = rec;
     rec.lang = "he-IL";
     rec.interimResults = true;
+    rec.continuous = false;
     rec.maxAlternatives = 1;
     let finalText = "";
+    let heardSpeech = false;
+    const endNow = () => { try { rec.stop(); } catch {} };
     rec.onresult = (e) => {
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const t = e.results[i][0].transcript;
         if (e.results[i].isFinal) finalText += t; else interim += t;
       }
+      heardSpeech = true;
+      clearTimeout(listenNoSpeechTimer);
       const inp = $("gihariTextInput");
       if (inp) inp.value = (finalText + interim).trim();
+      // כל תוצאה חדשה מאפסת את טיימר השקט; אחרי ~0.9 שנ' בלי חדש – מסיימים
+      clearTimeout(listenSilenceTimer);
+      listenSilenceTimer = setTimeout(endNow, SILENCE_END_MS);
     };
     let errCode = "";
-    rec.onerror = (e) => { errCode = e?.error || "error"; setMic(false); };
+    rec.onerror = (e) => { errCode = e?.error || "error"; listening = false; setMic(false); };
     rec.onend = () => {
+      if (rec !== me) return; // onend של הקלטה ישנה שבוטלה
+      listening = false;
+      clearListenTimers();
       setMic(false);
       if (errCode && errCode !== "no-speech" && errCode !== "aborted") {
         recordListen(errCode);
         return;
       }
-      if (errCode === "no-speech") { addMsg("bot", "לא שמעתי כלום, נסה שוב."); return; }
       const t = (finalText || $("gihariTextInput")?.value || "").trim();
       if ($("gihariTextInput")) $("gihariTextInput").value = "";
-      if (t) submit(t);
+      if (t) { submit(t); return; }
+      if (errCode === "no-speech" || !heardSpeech) { if (errCode !== "aborted") addMsg("bot", "לא שמעתי כלום, נסה שוב."); }
     };
-    try { rec.start(); setMic(true); } catch { setMic(false); }
+    try {
+      rec.start(); listening = true; setMic(true);
+      listenNoSpeechTimer = setTimeout(endNow, NO_SPEECH_MS);
+      listenMaxTimer = setTimeout(endNow, MAX_LISTEN_MS);
+    } catch { listening = false; setMic(false); }
   }
 
   function renderMuteBtn() {

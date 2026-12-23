@@ -75,19 +75,44 @@
   }
 
   let lastGeoAt = 0;
-  async function geocode(addr) {
-    const key = norm(addr);
-    const geo = readLS(LS_GEO, {});
-    if (geo[key]) return geo[key];
-    // כבוד למגבלת Nominatim: בקשה לשנייה
+  async function nominatim(q) {
     const wait = Math.max(0, 1100 - (Date.now() - lastGeoAt));
     if (wait) await new Promise((r) => setTimeout(r, wait));
     lastGeoAt = Date.now();
     const data = await fetchJson(
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=he&countrycodes=il&q=${encodeURIComponent(addr)}`
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=he&countrycodes=il&q=${encodeURIComponent(q)}`
     );
-    if (!Array.isArray(data) || !data[0]) throw new Error("not found");
-    const pt = { lat: Number(data[0].lat), lon: Number(data[0].lon) };
+    if (!Array.isArray(data) || !data[0]) return null;
+    return { lat: Number(data[0].lat), lon: Number(data[0].lon) };
+  }
+
+  /** קואורדינטות עיר מהטבלה המובנית של האפליקציה (גיבוי כשאין תוצאה לכתובת מלאה) */
+  function cityCoordsFromText(addr) {
+    let table = null;
+    try { table = (typeof ISRAEL_CITIES_COORDS !== "undefined") ? ISRAEL_CITIES_COORDS : null; } catch { table = null; }
+    if (!table) return null;
+    const text = String(addr || "");
+    const names = Object.keys(table).sort((a, b) => b.length - a.length);
+    for (const n of names) if (text.includes(n)) return table[n];
+    return null;
+  }
+
+  async function geocode(addr) {
+    const key = norm(addr);
+    const geo = readLS(LS_GEO, {});
+    if (geo[key]) return geo[key];
+    // שרשרת ניסוחים: כתובת מלאה ← בלי מספרי בית/סימנים ← החלק האחרון (עיר)
+    const raw = String(addr || "").trim();
+    const noNum = raw.replace(/[0-9]+[א-ת]?/g, " ").replace(/\s+/g, " ").trim();
+    const lastPart = raw.split(",").pop().trim();
+    const variants = Array.from(new Set([raw, noNum, lastPart].filter(Boolean)));
+    let pt = null;
+    for (const q of variants) {
+      try { pt = await nominatim(q); } catch { pt = null; }
+      if (pt) break;
+    }
+    if (!pt) pt = cityCoordsFromText(raw);
+    if (!pt) throw new Error("not found");
     geo[key] = pt;
     writeLS(LS_GEO, geo);
     return pt;
