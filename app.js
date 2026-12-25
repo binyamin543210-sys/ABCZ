@@ -5735,6 +5735,8 @@ function initFirebaseListeners() {
       } catch {}
       renderSpecialCountdownsBar();
     }
+    state.settings.gihariRules = (settings.gihariRules && typeof settings.gihariRules === "object") ? settings.gihariRules : {};
+    try { localStorage.setItem("bnapp_gihari_rules", JSON.stringify(state.settings.gihariRules)); } catch {}
     if (settings.routineManual && typeof settings.routineManual === "object") {
       state.settings.routineManual = settings.routineManual;
       try { localStorage.setItem("bnapp_routine_manual", JSON.stringify(settings.routineManual)); } catch {}

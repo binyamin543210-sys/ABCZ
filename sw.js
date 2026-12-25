@@ -1,4 +1,4 @@
-﻿importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js");
 
 firebase.initializeApp({
@@ -11,7 +11,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'bnapp-v4-22-routine-manual-edit';
+const CACHE_NAME = 'bnapp-v4-23-gihari-thinks';
 const FIRED_REMINDERS_CACHE = 'bnapp-fired-reminders-v1';
 const FIRED_REMINDERS_URL = '/__bnapp_fired_reminders__.json';
 const swTimers = new Map();
@@ -274,7 +274,7 @@ self.addEventListener("push", (event) => {
 
   const notif = data.notification || {};
   const d = data.data || {};
-  const title = notif.title || d.title || data.title || "? BNAPP � ??????";
+  const title = notif.title || d.title || data.title || "? BNAPP ? ??????";
   const body = notif.body || d.body || data.body || "?? ?????? ????";
   const snoozeMins = Number(d.snoozeMinutes || swSnoozeMinutes || 10);
 
@@ -289,8 +289,8 @@ self.addEventListener("push", (event) => {
       vibrate: [400, 150, 400, 150, 600],
       requireInteraction: true,
       actions: [
-        { action: 'mute', title: '🔇 השתק' },
-        { action: 'snooze', title: `😴 נודניק (${snoozeMins} דק׳)` }
+        { action: 'mute', title: '?? ????' },
+        { action: 'snooze', title: `?? ?????? (${snoozeMins} ???)` }
       ],
       data: {
         url: d.url || data.url || "./",

@@ -425,7 +425,7 @@ let listening = false;
 
   function actionLine(a) {
     const r = a.result || {};
-    if (r.error || r.cancelled) return "";
+    if (r.error || r.cancelled || r.needs_decision) return "";
     const tv = (t) => (t && (t.travel_to_minutes || t.travel_back_minutes))
       ? ` • 🚗 ${t.travel_to_minutes || 0} דק׳ מ${t.travel_from || "המוצא"}${t.depart_alert_at ? ` (התראת יציאה ${t.depart_alert_at})` : ""}`
       : "";
@@ -555,71 +555,122 @@ let listening = false;
     recTimer = setTimeout(stopRecording, 12000);
   }
 
-  const SILENCE_END_MS = 900;      // שקט אחרי דיבור = סיום משפט
-  const NO_SPEECH_MS = 8000;       // לא נאמר כלום = עוצרים
-  const MAX_LISTEN_MS = 20000;     // תקרה קשיחה – לעולם לא נתקעים על "מקשיב"
-  let listenSilenceTimer = null;
-  let listenMaxTimer = null;
-  let listenNoSpeechTimer = null;
+  // ---------- האזנה: שקט חכם שלא קוטע באמצע משפט ----------
+  const SILENCE_NORMAL_MS = 1700;   // שקט אחרי משפט שנשמע שלם
+  const SILENCE_PAUSE_MS = 3200;    // נשימה באמצע משפט (מילת קישור / קצר מדי) – מחכים יותר
+  const NO_SPEECH_MS = 8000;        // לא נאמר כלום בכלל
+  const MAX_LISTEN_MS = 30000;      // תקרה קשיחה – לעולם לא נתקעים על "מקשיב"
+  const CONNECTORS = new Set(["ו", "ש", "אבל", "כי", "או", "אם", "את", "של", "על", "עם", "גם", "אז", "כדי", "בשביל", "ל", "ב", "מה", "איך", "מתי", "שאני", "אני", "ואז", "בין", "לפני", "אחרי", "עד", "מ", "כמו", "לא", "תוסיף", "תקבע", "תזיז", "תבדוק", "יש", "היה", "זה", "אבל"]);
+  let L = null;
+
+  const joinText = (a, b) => [a, b].map((s) => String(s || "").trim()).filter(Boolean).join(" ");
+
   function clearListenTimers() {
-    clearTimeout(listenSilenceTimer); clearTimeout(listenMaxTimer); clearTimeout(listenNoSpeechTimer);
-    listenSilenceTimer = listenMaxTimer = listenNoSpeechTimer = null;
+    if (!L) return;
+    clearTimeout(L.silenceTimer); clearTimeout(L.maxTimer); clearTimeout(L.noSpeechTimer); clearTimeout(L.stopGuard);
+    L.silenceTimer = L.maxTimer = L.noSpeechTimer = L.stopGuard = null;
+  }
+
+  function looksUnfinished(text) {
+    const words = String(text || "").replace(/[.,!?؟]/g, " ").trim().split(/\s+/).filter(Boolean);
+    if (words.length < 3) return true;
+    const last = words[words.length - 1];
+    return last.length <= 1 || CONNECTORS.has(last);
+  }
+
+  function finishListen(errCode) {
+    if (!L || L.done) return;
+    L.done = true;
+    clearListenTimers();
+    listening = false;
+    setMic(false);
+    const inp = $("gihariTextInput");
+    const text = (L.acc || inp?.value || "").trim();
+    const heard = L.heard;
+    rec = null;
+    L = null;
+    if (inp) inp.value = "";
+    if (errCode && errCode !== "no-speech" && errCode !== "aborted" && !text) { recordListen(errCode); return; }
+    if (text) { submit(text); return; }
+    if (errCode !== "aborted") addMsg("bot", heard ? "לא הבנתי, נסה שוב." : "לא שמעתי כלום, נסה שוב.");
+  }
+
+  // "סיימתי" – עוצר את ההקלטה ושולח את מה שנצבר
+  function finalizeListen() {
+    if (!L || L.done) return;
+    L.finalizing = true;
+    clearTimeout(L.silenceTimer);
+    try { rec?.stop(); } catch {}
+    // גיבוי: אם onend לא הגיע
+    L.stopGuard = setTimeout(() => finishListen(), 1500);
+  }
+
+  function armSilenceTimer() {
+    if (!L) return;
+    clearTimeout(L.silenceTimer);
+    const text = joinText(L.acc, L.cur);
+    L.silenceTimer = setTimeout(finalizeListen, looksUnfinished(text) ? SILENCE_PAUSE_MS : SILENCE_NORMAL_MS);
+  }
+
+  function startListenSession() {
+    if (!L || L.done) return;
+    try { rec?.abort(); } catch {}
+    const me = new SR();
+    rec = me;
+    me.lang = "he-IL";
+    me.interimResults = true;
+    me.continuous = false;
+    me.maxAlternatives = 1;
+    let sessionFinal = "";
+    me.onresult = (e) => {
+      if (rec !== me || !L) return;
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) sessionFinal += t; else interim += t;
+      }
+      L.heard = true;
+      L.cur = joinText(sessionFinal, interim);
+      clearTimeout(L.noSpeechTimer);
+      const inp = $("gihariTextInput");
+      if (inp) inp.value = joinText(L.acc, L.cur);
+      armSilenceTimer();
+    };
+    me.onerror = (e) => { if (rec === me && L) L.errCode = e?.error || "error"; };
+    me.onend = () => {
+      if (rec !== me || !L || L.done) return;
+      // שומרים מה שנאמר בסשן הזה (גם אם נשאר רק interim)
+      L.acc = joinText(L.acc, L.cur);
+      L.cur = "";
+      sessionFinal = "";
+      if (L.finalizing) { finishListen(L.errCode); return; }
+      const err = L.errCode;
+      L.errCode = "";
+      const fatal = err && err !== "no-speech" && err !== "aborted";
+      if (fatal) { finishListen(err); return; }
+      if (Date.now() - L.startedAt > MAX_LISTEN_MS) { finishListen(); return; }
+      if (err === "no-speech" && !L.acc) { finishListen("no-speech"); return; }
+      // הדפדפן סגר את ההאזנה מעצמו (נשימה/שקט קצר) – ממשיכים להאזין ומצטברים
+      setTimeout(() => { if (L && !L.done && !L.finalizing) startListenSession(); }, 80);
+    };
+    try { me.start(); } catch { finishListen(); }
   }
 
   function listen() {
     if (busy) return;
     unlockAudio();
     if (recorder && recorder.state !== "inactive") { stopRecording(); return; }
-    // לחיצה נוספת בזמן האזנה = "סיימתי" (עוצר ושולח את מה שנקלט) ולא התחלה מחדש
-    if (rec && listening) { try { rec.stop(); } catch {} return; }
+    // לחיצה נוספת בזמן האזנה = "סיימתי" ושולחים (ולא התחלה מחדש)
+    if (listening) { finalizeListen(); return; }
     stopSpeaking();
     if (!SR) { recordListen("הדפדפן לא תומך"); return; }
-    try { rec?.abort(); } catch {}
-    clearListenTimers();
-    rec = new SR();
-    const me = rec;
-    rec.lang = "he-IL";
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.maxAlternatives = 1;
-    let finalText = "";
-    let heardSpeech = false;
-    const endNow = () => { try { rec.stop(); } catch {} };
-    rec.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t; else interim += t;
-      }
-      heardSpeech = true;
-      clearTimeout(listenNoSpeechTimer);
-      const inp = $("gihariTextInput");
-      if (inp) inp.value = (finalText + interim).trim();
-      // כל תוצאה חדשה מאפסת את טיימר השקט; אחרי ~0.9 שנ' בלי חדש – מסיימים
-      clearTimeout(listenSilenceTimer);
-      listenSilenceTimer = setTimeout(endNow, SILENCE_END_MS);
-    };
-    let errCode = "";
-    rec.onerror = (e) => { errCode = e?.error || "error"; listening = false; setMic(false); };
-    rec.onend = () => {
-      if (rec !== me) return; // onend של הקלטה ישנה שבוטלה
-      listening = false;
-      clearListenTimers();
-      setMic(false);
-      if (errCode && errCode !== "no-speech" && errCode !== "aborted") {
-        recordListen(errCode);
-        return;
-      }
-      const t = (finalText || $("gihariTextInput")?.value || "").trim();
-      if ($("gihariTextInput")) $("gihariTextInput").value = "";
-      if (t) { submit(t); return; }
-      if (errCode === "no-speech" || !heardSpeech) { if (errCode !== "aborted") addMsg("bot", "לא שמעתי כלום, נסה שוב."); }
-    };
-    try {
-      rec.start(); listening = true; setMic(true);
-      listenNoSpeechTimer = setTimeout(endNow, NO_SPEECH_MS);
-      listenMaxTimer = setTimeout(endNow, MAX_LISTEN_MS);
-    } catch { listening = false; setMic(false); }
+    L = { acc: "", cur: "", heard: false, finalizing: false, done: false, errCode: "", startedAt: Date.now() };
+    listening = true;
+    setMic(true);
+    const mic = $("gihariMicBtn"); if (mic) mic.textContent = "⏹️ סיימתי";
+    L.noSpeechTimer = setTimeout(() => { if (L && !L.heard) finalizeListen(); }, NO_SPEECH_MS);
+    L.maxTimer = setTimeout(finalizeListen, MAX_LISTEN_MS);
+    startListenSession();
   }
 
   function renderMuteBtn() {
@@ -994,7 +1045,10 @@ let listening = false;
   }
 
   function stopAll() {
-    try { rec?.abort(); } catch {}
+    if (L) { clearListenTimers(); L.done = true; L = null; }
+    listening = false;
+    const dead = rec; rec = null;
+    try { dead?.abort(); } catch {}
     try { if (recorder) { recorder.onstop = null; stopRecording(); recStream?.getTracks().forEach((t) => t.stop()); recorder = null; } } catch {}
     stopSpeaking();
     setMic(false);

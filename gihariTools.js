@@ -175,14 +175,42 @@
       const oa = toMin(o.start);
       const ob = o.end ? toMin(o.end) : oa + (Number(o.duration) || 60);
       const hit = mine.find((m) => overlap(m, { a: oa, b: ob }));
-      if (hit) conflicts.push({ kind: "event", text: `${hit.label === "האירוע עצמו" ? "יש חפיפה עם" : hit.label + " חופפת ל"} "${o.title}" (${o.start}–${fromMin(ob)})` });
+      if (hit) conflicts.push({ kind: "event", id: o.id, text: `${hit.label === "האירוע עצמו" ? "יש חפיפה עם" : hit.label + " חופפת ל"} "${o.title}" (${o.start}–${fromMin(ob)})` });
     });
     travelBlocksForDay(dk, user).forEach((b) => {
       if (selfId && b.eventId === selfId) return;
       const hit = mine.find((m) => overlap(m, { a: b.start, b: b.end }));
       if (hit) conflicts.push({ kind: "travel", text: `אתה בנסיעה: ${b.label} (${fromMin(b.start)}–${fromMin(b.end)})` });
     });
+    // 📏 חוקים קשיחים (שבת/חג, מקלחת בבוקר וחוקים אישיים)
+    try {
+      const rv = window.GihariRules?.check(dk, s, e, item.title, user, item.urgency);
+      (rv?.hard || []).forEach((h) => conflicts.push({ kind: "rule", text: h.text }));
+    } catch {}
     return { conflicts, plan };
+  }
+
+  /** החלטה בקול: במקום חלון לחיצה, מחזיר לג'יחרי התנגשות + הצעות מנומקות שהוא מקריא ושואל */
+  function conflictDecision(dk, item, chk, selfId, action) {
+    const startTime = item.startTime;
+    const dur = Number(item.duration) || (item.endTime ? toMin(item.endTime) - toMin(startTime) : 60);
+    let proposals = null;
+    try {
+      proposals = window.GihariRules?.proposeForConflict({
+        dk, selfId,
+        item: { title: item.title, start: startTime, duration: dur, owner: item.owner, address: item.address, urgency: item.urgency },
+        conflicts: chk.conflicts
+      });
+    } catch (e) { console.warn("proposeForConflict failed", e); }
+    return {
+      needs_decision: true,
+      reason: chk.conflicts.some((c) => c.kind === "rule") ? "rule_violation" : "conflict",
+      action,
+      requested: { title: item.title, date: dk, start: startTime },
+      conflicts: chk.conflicts.map((c) => c.text),
+      proposals,
+      instruction: "הקרא למשתמש בקצרה מה ההתנגשות/החוק, הצג עד 2 הצעות מתוך proposals.options (התחל ב-recommended) עם נימוק קצר, וסיים בשאלה proposals.closing_question. אל תקבע ואל תזיז כלום עד שהמשתמש מאשר. אם המשתמש מבקש לקבוע בכל זאת – קרא שוב עם force=true."
+    };
   }
 
   function nextFreeSlotFor(dk, duration) {
@@ -326,6 +354,7 @@
         title, address, startTime: st, endTime: fromMin(toMin(st) + dur), duration: dur, owner: userOf(owner)
       }, null);
       if (chk.conflicts.length) {
+        if (window.GihariRules) return conflictDecision(dk, { title, address, startTime: st, duration: dur, owner: userOf(owner), urgency }, chk, null, "create");
         const okGo = await confirmConflict(title, st, chk.conflicts);
         if (!okGo) return { cancelled: true, reason: "conflict", conflicts: chk.conflicts.map((c) => c.text), suggestion: nextFreeSlotFor(dk, dur), message: "המשתמש בחר לא לקבוע בגלל ההתנגשות" };
       }
@@ -406,6 +435,7 @@
         startTime: next.startTime, endTime: next.endTime, duration: next.duration, owner: next.owner
       }, realId);
       if (chk.conflicts.length) {
+        if (window.GihariRules) return conflictDecision(newDk, { title: next.title || ev.title, address: next.address || next.location, startTime: next.startTime, endTime: next.endTime, duration: next.duration, owner: next.owner, urgency: next.urgency }, chk, realId, "update");
         const okGo = await confirmConflict(next.title || ev.title, next.startTime, chk.conflicts);
         if (!okGo) return { cancelled: true, reason: "conflict", conflicts: chk.conflicts.map((c) => c.text), suggestion: nextFreeSlotFor(newDk, next.duration || 60), message: "המשתמש בחר לא להזיז בגלל ההתנגשות" };
       }
@@ -1058,11 +1088,15 @@
     { name: "find_items", description: "חיפוש אירועים ומשימות ביומן לפי טקסט וטווח תאריכים. מחזיר id לעדכון/מחיקה.",
       parameters: { type: "OBJECT", properties: { query: { type: S }, from_date: { type: S }, to_date: { type: S }, only_open: { type: B } } } },
     { name: "get_undated_tasks", description: "שליפת משימות פתוחות ללא תאריך.", parameters: { type: "OBJECT", properties: {} } },
+    { name: "suggest_slots", description: "הצעות שעות חכמות ומדורגות לפי חוקי השגרה (שבת, מקלחת, ארוחות, שינה, עבודה, עומס) וחוקים אישיים. השתמש בו כשהמשתמש שואל מתי כדאי לשים משימה/אירוע, או כשצריך חלופה. מחזיר 3 הצעות עם נימוק.",
+      parameters: { type: "OBJECT", properties: { title: { type: S }, date: { type: S, description: "תאריך מועדף YYYY-MM-DD" }, start_time: { type: S, description: "שעה מועדפת HH:MM אם יש" }, duration_minutes: { type: N }, days_ahead: { type: N, description: "כמה ימים קדימה לחפש (ברירת מחדל 6)" }, owner: { type: S }, exclude_id: { type: S, description: "id של פריט קיים שמזיזים (כדי שלא יתנגש בעצמו)" }, urgency: { type: S }, address: { type: S } }, required: ["title"] } },
+    { name: "manage_gihari_rules", description: "ניהול חוקים והעדפות אישיים שהמשתמש מלמד אותך (action: list / add / delete). ב-add תרגם משפט כמו 'אני לא עושה ספורט בימי שני' לשדות מובנים: kind=avoid_day, keyword='ספורט', days=[1]. kind: note / avoid_time / only_time / avoid_day. hard=true רק אם המשתמש אמר שזה אסור לחלוטין.",
+      parameters: { type: "OBJECT", properties: { action: { type: S }, text: { type: S }, kind: { type: S }, keyword: { type: S }, days: { type: "ARRAY", items: { type: N }, description: "0=ראשון … 6=שבת" }, from: { type: S }, to: { type: S }, hard: { type: B }, id: { type: S } }, required: ["action"] } },
     { name: "get_free_slots", description: "שליפת חלונות זמן פנויים ועומס שעות ביום מסוים.",
       parameters: { type: "OBJECT", properties: { date: { type: S } } } },
-    { name: "create_item", description: "יצירת אירוע או משימה ביומן (או משימה ללא תאריך אם date='undated'). הנסיעה לאירוע עם יעד (כתובת/עיר בכותרת/בתיאור) נוספת אוטומטית. אם יש התנגשות או שהמשתמש בנסיעה – תופיע תיבת אישור למשתמש. אל תשתמש ב-force אלא אם המשתמש אישר במפורש לקבוע למרות ההתנגשות.",
+    { name: "create_item", description: "יצירת אירוע או משימה ביומן (או משימה ללא תאריך אם date='undated'). הנסיעה לאירוע עם יעד (כתובת/עיר בכותרת/בתיאור) נוספת אוטומטית. אם יש התנגשות, הפרת חוק (שבת/חג וכד') או שהמשתמש בנסיעה – מוחזר needs_decision עם proposals: הקרא אותם בקול ושאל. אל תשתמש ב-force אלא אם המשתמש אישר במפורש לקבוע למרות ההתנגשות.",
       parameters: { type: "OBJECT", properties: { title: { type: S }, date: { type: S, description: "YYYY-MM-DD או undated" }, start_time: { type: S, description: "HH:MM" }, duration_minutes: { type: N }, type: { type: S, description: "event או task" }, owner: { type: S }, address: { type: S, description: "כתובת או עיר היעד" }, urgency: { type: S, description: "today / week / month / none" }, set_alarm: { type: B }, force: { type: B } }, required: ["title"] } },
-    { name: "update_item", description: "עדכון, הזזה או דחייה של אירוע/משימה קיימים (לפי id או query). בהזזה בודק התנגשות כולל זמני נסיעה ומבקש אישור מהמשתמש.",
+    { name: "update_item", description: "עדכון, הזזה או דחייה של אירוע/משימה קיימים (לפי id או query). בהזזה בודק התנגשות וחוקים (כולל זמני נסיעה); אם יש בעיה מחזיר needs_decision עם proposals להקראה ושאלה.",
       parameters: { type: "OBJECT", properties: { id: { type: S }, query: { type: S }, date: { type: S }, title: { type: S }, new_date: { type: S }, start_time: { type: S }, duration_minutes: { type: N }, owner: { type: S }, address: { type: S }, urgency: { type: S }, force: { type: B } } } },
     { name: "set_done", description: "סימון משימה/אירוע כבוצע (done=true) או ביטול סימון (done=false).",
       parameters: { type: "OBJECT", properties: { id: { type: S }, query: { type: S }, date: { type: S }, done: { type: B } } } },
@@ -1127,7 +1161,52 @@
     return { ok: true, updated_events: r.changed || 0, home: tr.getHomeAddr(), work: tr.getWork() };
   }
 
+  // ---------- חשיבה משותפת: הצעות שעות וחוקים אישיים ----------
+  function suggestSlotsTool({ title, date, start_time, duration_minutes, days_ahead, owner, exclude_id, urgency, address }) {
+    if (!window.GihariRules) return { error: "מנוע החוקים לא זמין" };
+    const d = resolveDate(date);
+    if (!d) return { error: "תאריך לא תקין (YYYY-MM-DD)" };
+    const t = String(title || "").trim() || "משימה";
+    const res = window.GihariRules.suggest({
+      title: t, dk: dkOf(d), duration: Number(duration_minutes) || 45, targetTime: start_time && validTime(start_time) ? pad(start_time) : null,
+      owner: owner ? userOf(owner) : null, excludeId: exclude_id || null, urgency, address,
+      maxDays: Math.max(0, Math.min(14, days_ahead == null ? 6 : Number(days_ahead))), count: 3
+    });
+    return res.length
+      ? { suggestions: res, note: "ההצעות כבר מדורגות לפי החוקים והשגרה. הצג 2 הכי טובות עם הנימוק, וסיים בשאלה: " + window.GihariRules.CLOSING_QUESTION }
+      : { suggestions: [], note: "לא נמצא חלון מתאים בטווח. הצע למשתמש להרחיב את הטווח או לוותר על חוק." };
+  }
+
+  async function manageGihariRules({ action, text, kind, keyword, days, from, to, hard, id }) {
+    const R = window.GihariRules;
+    if (!R) return { error: "מנוע החוקים לא זמין" };
+    const act = String(action || "list").toLowerCase();
+    if (act === "list") return { rules: R.loadCustom().map((r) => ({ id: r.id, text: r.text, kind: r.kind || "note" })) };
+    if (act === "delete") {
+      const all = R.loadCustom();
+      const target = all.find((r) => r.id === id) || all.find((r) => text && r.text.includes(String(text)));
+      if (!target) return { error: "לא נמצא חוק למחיקה" };
+      await R.deleteRule(target.id);
+      return { ok: true, deleted: target.text };
+    }
+    if (act === "add") {
+      const t = String(text || "").trim();
+      if (!t) return { error: "חסר נוסח החוק" };
+      const k = ["note", "avoid_time", "only_time", "avoid_day"].includes(kind) ? kind : "note";
+      const rule = {
+        id: "r" + Date.now().toString(36), text: t, kind: k, keyword: String(keyword || "").trim(),
+        days: Array.isArray(days) ? days.map(Number).filter((n) => n >= 0 && n <= 6) : [],
+        from: validTime(from) ? pad(from) : "", to: validTime(to) ? pad(to) : "", hard: hard === true, createdAt: Date.now()
+      };
+      await R.saveRule(rule);
+      return { ok: true, id: rule.id, text: rule.text, enforced_by_code: k !== "note" };
+    }
+    return { error: "פעולה לא מוכרת (list / add / delete)" };
+  }
+
   const handlers = {
+    suggest_slots: suggestSlotsTool,
+    manage_gihari_rules: manageGihariRules,
     get_schedule: getSchedule,
     find_items: findItems,
     get_undated_tasks: getUndatedTasks,
