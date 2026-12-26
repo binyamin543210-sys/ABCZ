@@ -261,8 +261,11 @@ let listening = false;
       if (!("speechSynthesis" in window)) return null;
       const voices = window.speechSynthesis.getVoices() || [];
       const he = voices.filter((v) => v && v.lang && /^(he|iw)\b/i.test(v.lang.trim()));
+      const nonFemale = he.filter((v) => !/hila|female|woman|אישה|נקבה/i.test(v.name || ""));
       return (
-        he.find((v) => /avri|hila|natural|wavenet|neural|google|microsoft/i.test(v.name || "")) ||
+        he.find((v) => /avri|\bmale\b|גבר/i.test(v.name || "")) ||
+        nonFemale.find((v) => /natural|wavenet|neural|microsoft|google/i.test(v.name || "")) ||
+        nonFemale[0] ||
         he[0] ||
         null
       );
@@ -324,7 +327,16 @@ let listening = false;
     });
   }
 
-  // מנוע ההקראה הראשי של ג'יחרי
+  let _shauliWarnedThisSession = false;
+
+  async function playAnyAudioBlob(blob, seq) {
+    if (!blob || blob.size < 120 || seq !== ttsSeq) return false;
+    let ok = await playWavViaWebAudio(blob, seq);
+    if (!ok && seq === ttsSeq) ok = await playBlobAudio(blob, seq);
+    return ok;
+  }
+
+  // מנוע ההקראה הראשי של ג'יחרי (שאולי בעדיפות עליונה עם פיצול UTF-8 חכם + גיבוי קול גברי ב-Gemini)
   async function speak(rawText, onDone, force = false, btnEl = null) {
     const finish = () => {
       setActiveSpeakBtn(null);
@@ -338,52 +350,86 @@ let listening = false;
     if (btnEl) setActiveSpeakBtn(btnEl);
     const preset = getSingerRateAndPitch();
 
-    // 0) קול שאולי (שרת Tailscale אישי) – עדיפות עליונה כשמופעל ויש טוקן, עם גיבוי אוטומטי מלא
+    // 0) קול שאולי (שרת Tailscale אישי) – פיצול למשפטים בטוחים ב-UTF-8 + טעינה מקדימה + ניגון דרך WebAudio לעקיפת חסימות אנדרואיד
     if (window.ShauliTts?.isActive() && navigator.onLine !== false) {
       try {
-        const shauliBlob = await window.ShauliTts.fetchAudioBlob(clean);
-        if (seq !== ttsSeq) { finish(); return; }
-        let okShauli = await playBlobAudio(shauliBlob, seq);
-        if (!okShauli && seq === ttsSeq) okShauli = await playWavViaWebAudio(shauliBlob, seq);
-        if (okShauli || seq !== ttsSeq) { finish(); return; }
+        const shauliChunks = typeof window.ShauliTts.splitChunks === "function"
+          ? window.ShauliTts.splitChunks(clean)
+          : splitSpeechChunks(clean, 210);
+        if (shauliChunks.length) {
+          let nextPromise = window.ShauliTts.fetchAudioBlob(shauliChunks[0]);
+          let allPlayed = true;
+          for (let i = 0; i < shauliChunks.length; i++) {
+            const shauliBlob = await nextPromise;
+            if (seq !== ttsSeq) { finish(); return; }
+            nextPromise = (i + 1 < shauliChunks.length)
+              ? window.ShauliTts.fetchAudioBlob(shauliChunks[i + 1])
+              : null;
+            const okChunk = await playAnyAudioBlob(shauliBlob, seq);
+            if (!okChunk && seq === ttsSeq) {
+              allPlayed = false;
+              if (nextPromise) nextPromise.catch(() => {});
+              break;
+            }
+          }
+          if (allPlayed || seq !== ttsSeq) { finish(); return; }
+        }
       } catch (e) {
         console.warn("Shauli TTS fallback:", e?.code || e?.status || e?.message || "error");
+        if (!_shauliWarnedThisSession) {
+          _shauliWarnedThisSession = true;
+          const reason = e?.status === 401
+            ? "⚠️ טוקן שאולי שגוי/פג תוקף – בדוק בהגדרות > קול שאולי"
+            : "⚠️ שרת שאולי לא זמין כרגע – מופעל קול גברי חלופי";
+          try { if (typeof showToast === "function") showToast(reason, 3600); } catch {}
+        }
       }
+    } else if (!_shauliWarnedThisSession && window.ShauliTts && !window.ShauliTts.hasToken()) {
+      try {
+        if (localStorage.getItem("bnapp_shauli_enabled") === "1") {
+          _shauliWarnedThisSession = true;
+          if (typeof showToast === "function") showToast("ℹ️ להפעלת קול שאולי במכשיר זה, הדבק טוקן בהגדרות > קול שאולי", 3800);
+        }
+      } catch {}
     }
 
     if (seq !== ttsSeq) { finish(); return; }
 
-    // 1) קול AI אנושי בעברית (Gemini 3.8 Flash-Lite TTS + גיבוי אוטומטי ל-Gemini 3.8 Flash TTS) דרך WebAudio!
+    // 1) קול AI גברי טבעי בעברית (Gemini 3.8 Flash-Lite TTS -> 3.8 Flash TTS -> 2.5 Flash TTS) עם פיצול משפטים למהירות ומניעת נפילה לקול רובוטי נשי!
     if (window.GihariAgent?.hasKey() && navigator.onLine !== false && typeof window.GihariAgent.synthesizeSpeech === "function") {
       try {
-        const blob = await window.GihariAgent.synthesizeSpeech(clean);
-        if (seq !== ttsSeq) { finish(); return; }
-        let okAi = await playWavViaWebAudio(blob, seq);
-        if (!okAi && seq === ttsSeq) okAi = await playBlobAudio(blob, seq);
-        if (okAi || seq !== ttsSeq) { finish(); return; }
+        const aiChunks = splitSpeechChunks(clean, 240);
+        if (aiChunks.length) {
+          let nextAi = window.GihariAgent.synthesizeSpeech(aiChunks[0]);
+          let okAllAi = true;
+          for (let i = 0; i < aiChunks.length; i++) {
+            const blob = await nextAi;
+            if (seq !== ttsSeq) { finish(); return; }
+            nextAi = (i + 1 < aiChunks.length)
+              ? window.GihariAgent.synthesizeSpeech(aiChunks[i + 1])
+              : null;
+            const okAi = await playAnyAudioBlob(blob, seq);
+            if (!okAi && seq === ttsSeq) {
+              okAllAi = false;
+              if (nextAi) nextAi.catch(() => {});
+              break;
+            }
+          }
+          if (okAllAi || seq !== ttsSeq) { finish(); return; }
+        }
       } catch (e) {
-        console.warn("Gihari Gemini dual-TTS fallback:", e?.message || e);
+        console.warn("Gihari Gemini male-TTS fallback:", e?.message || e);
       }
     }
 
     if (seq !== ttsSeq) { finish(); return; }
 
-    // 2) ב-WebView של אנדרואיד מעדיפים השמעת קובץ אודיו עברי אמיתי לפני speechSynthesis (שלעיתים מדמה דיבור בשקט ב-Samsung WebView)
-    if (IS_ANDROID_WEBVIEW) {
-      if (navigator.onLine !== false) {
-        const okNet = await playChunkedTranslateTts(clean, seq, preset);
-        if (okNet || seq !== ttsSeq) { finish(); return; }
-      }
-      await tryWebSpeechHebrew(clean, seq, preset);
-      finish();
-      return;
-    }
-
-    // 3) בדפדפן רגיל: קודם קול עברי מקומי מאומת, ואם נכשל – השמעת אודיו עברי
-    const okLocal = await tryWebSpeechHebrew(clean, seq, preset);
+    // 2) גיבוי מקומי אחרון בהחלט (כשאין אינטרנט או אין מפתח AI): מעדיפים קול עברי גברי מקומי לפני translate_tts
+    const malePreset = { pitch: Math.min(0.92, preset.pitch || 0.9), rate: preset.rate || 1.0 };
+    const okLocal = await tryWebSpeechHebrew(clean, seq, malePreset);
     if (okLocal || seq !== ttsSeq) { finish(); return; }
     if (navigator.onLine !== false) {
-      await playChunkedTranslateTts(clean, seq, preset);
+      await playChunkedTranslateTts(clean, seq, malePreset);
     }
     finish();
   }
@@ -445,9 +491,24 @@ let listening = false;
       add_expense: `💰 נוספה הוצאה לכספים: ₪${r.amount} • ${r.purpose || ""}`,
       update_expense: `✏️ עודכנה הוצאה בכספים: ₪${r.amount} • ${r.purpose || ""}`,
       delete_expense: r.merged_duplicates !== undefined ? `✨ מוזגו ${r.merged_duplicates} הוצאות כפולות` : `🗑 נמחקה הוצאה: ${r.deleted || ""} (₪${r.amount || ""})`,
-      manage_weekly_goals: r.deleted ? `🗑 נמחקה מטרה: ${r.deleted}` : (r.title ? `🎯 מטרה עודכנה: ${r.title} (${r.weekly_hours} ש׳ בשבוע)` : "")
+      manage_weekly_goals: r.deleted ? `🗑 נמחקה מטרה: ${r.deleted}` : (r.title ? `🎯 מטרה עודכנה: ${r.title} (${r.weekly_hours} ש׳ בשבוע)` : ""),
+      web_search: `🌐 חיפוש בגוגל: ${r.query || (a.args && a.args.query) || ""}`
     };
     return map[a.name] || "";
+  }
+
+  function buildSearchSourcesHtml(actions) {
+    const links = [];
+    const seen = new Set();
+    (actions || []).forEach((a) => {
+      if (a.name !== "web_search" || !Array.isArray(a.result?.sources)) return;
+      a.result.sources.forEach((s) => {
+        if (!s?.url || seen.has(s.url) || !/^https?:\/\//i.test(s.url)) return;
+        seen.add(s.url);
+        links.push(`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent,#38bdf8);text-decoration:underline;margin-left:8px;font-size:0.78rem;">🔗 ${esc(s.title || "מקור")}</a>`);
+      });
+    });
+    return links.length ? `<div style="margin-top:4px;line-height:1.5;">${links.slice(0, 4).join(" ")}</div>` : "";
   }
 
   async function submit(text) {
@@ -467,7 +528,8 @@ let listening = false;
     catch { res = { text: "משהו השתבש, נסה שוב.", actions: [] }; }
     thinking.remove();
     const lines = (res.actions || []).map(actionLine).filter(Boolean);
-    if (lines.length) addMsg("action", lines.map(esc).join("<br>"));
+    const sourcesHtml = buildSearchSourcesHtml(res.actions);
+    if (lines.length || sourcesHtml) addMsg("action", lines.map(esc).join("<br>") + sourcesHtml);
     updateUndoBtn();
     busy = false;
     setBusy(false);
@@ -591,7 +653,11 @@ let listening = false;
     L = null;
     if (inp) inp.value = "";
     if (errCode && errCode !== "no-speech" && errCode !== "aborted" && !text) { recordListen(errCode); return; }
-    if (text) { submit(text); return; }
+    if (text) {
+      // השהיה קצרצרה לשחרור ערוץ המיקרופון באנדרואיד והחזרת השמע לרמקול המדיה (מונע חסימת קול שאולי אחרי דיבור!)
+      setTimeout(() => { unlockAudio(); submit(text); }, 120);
+      return;
+    }
     if (errCode !== "aborted") addMsg("bot", heard ? "לא הבנתי, נסה שוב." : "לא שמעתי כלום, נסה שוב.");
   }
 
@@ -725,11 +791,20 @@ let listening = false;
       ["סיכום כספים", "מה מצב הכספים וההוצאות שלנו החודש?"],
       ["בדוק בעיות", "בדוק אם יש בעיות ביומן או בכספים"],
       ["סדר לי את היום", "תסתכל על היום שלי ותציע איך לסדר אותו. אל תשנה כלום בלי לשאול."],
+      ["🔎 חפש בגוגל", "__FOCUS_SEARCH__"],
       ["קניות", "מה יש ברשימת הקניות?"]
     ].forEach(([label, q]) => {
       const b = document.createElement("button");
       b.type = "button"; b.className = "ghost-pill small"; b.textContent = label;
-      b.onclick = () => { unlockAudio(); submit(q); };
+      b.onclick = () => {
+        unlockAudio();
+        if (q === "__FOCUS_SEARCH__") {
+          const inp = $("gihariTextInput");
+          if (inp) { inp.value = "תחפש לי בגוגל "; inp.focus(); }
+          return;
+        }
+        submit(q);
+      };
       chips.appendChild(b);
     });
     row.parentNode.insertBefore(chips, row);

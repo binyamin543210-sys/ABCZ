@@ -18,6 +18,7 @@
   const LS_PERSIST = "bnapp_shauli_token_persist";
   const LS_ENABLED = "bnapp_shauli_enabled";
   const MAX_INPUT_CHARS = 600;
+  const MAX_UTF8_BYTES = 540; // מרווח בטוח מתחת למגבלת 600 בתים ב-UTF-8 של השרת (עברית = 2 בתים לאות)
 
   let memToken = "";
   let retryAfterUntil = 0;
@@ -25,13 +26,6 @@
   let activeObjectUrl = null;
   let activeAbortCtrl = null;
   let playSeq = 0;
-
-  // טעינה ראשונית מהמכשיר רק אם המשתמש בחר לשמור מקומית
-  try {
-    if (localStorage.getItem(LS_PERSIST) === "1") {
-      memToken = String(localStorage.getItem(LS_TOKEN) || "").trim();
-    }
-  } catch {}
 
   function isPersistEnabled() {
     try {
@@ -42,10 +36,17 @@
     }
   }
 
+  // טעינה ראשונית מהמכשיר בכל מצב שבו שמירה מקומית מופעלת (כולל ברירת מחדל)
+  try {
+    if (isPersistEnabled()) {
+      memToken = String(localStorage.getItem(LS_TOKEN) || "").trim();
+    }
+  } catch {}
+
   function getToken() {
     if (memToken) return memToken;
     try {
-      if (localStorage.getItem(LS_PERSIST) === "1") {
+      if (isPersistEnabled()) {
         memToken = String(localStorage.getItem(LS_TOKEN) || "").trim();
       }
     } catch {}
@@ -160,6 +161,28 @@
     return `${hWord} ו${mWord} דקות${period}`;
   }
 
+  function utf8ByteLength(str) {
+    try {
+      if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(str).length;
+    } catch {}
+    return encodeURIComponent(String(str || "")).replace(/%[A-F\d]{2}/gi, "U").length;
+  }
+
+  function trimToUtf8Bytes(txt, maxBytes) {
+    let s = String(txt || "").trim();
+    if (utf8ByteLength(s) <= maxBytes && s.length <= MAX_INPUT_CHARS) return s;
+    let hi = Math.min(s.length, MAX_INPUT_CHARS - 1);
+    while (hi > 40 && utf8ByteLength(s.slice(0, hi)) > maxBytes) {
+      hi -= 16;
+    }
+    while (hi > 0 && utf8ByteLength(s.slice(0, hi)) > maxBytes) {
+      hi--;
+    }
+    const sliced = s.slice(0, hi);
+    const lastCut = Math.max(sliced.lastIndexOf("."), sliced.lastIndexOf("?"), sliced.lastIndexOf("!"), sliced.lastIndexOf(","), sliced.lastIndexOf(" "));
+    return (lastCut > Math.floor(hi * 0.45) ? sliced.slice(0, lastCut + 1) : sliced).trim();
+  }
+
   function prepareShauliText(raw) {
     let txt = String(raw || "")
       .replace(/<[^>]+>/g, " ")
@@ -177,12 +200,58 @@
       .replace(/\s+/g, " ")
       .trim();
 
-    if (txt.length > MAX_INPUT_CHARS) {
-      const sliced = txt.slice(0, MAX_INPUT_CHARS - 1);
-      const lastCut = Math.max(sliced.lastIndexOf("."), sliced.lastIndexOf(","), sliced.lastIndexOf(" "));
-      txt = (lastCut > 200 ? sliced.slice(0, lastCut) : sliced).trim();
+    return trimToUtf8Bytes(txt, MAX_UTF8_BYTES);
+  }
+
+  // פיצול תשובות ארוכות למשפטים קצרים ובטוחים ב-UTF-8 כדי ששאולי לא ייכשל ב-400 ולא יחתוך סוף תשובה
+  function splitChunks(rawText, maxChunkBytes = 460) {
+    const base = String(rawText || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!base) return [];
+
+    // מכינים תחילה ללא חיתוך כדי למדוד בתים אמיתיים אחרי המרת מספרים ושעות למילים
+    const expanded = base
+      .replace(/[*_`#<>~•|]/g, " ")
+      .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, hh, mm) => timeToHebrewWords(hh, mm))
+      .replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (_, _y, m, d) => `${numberToHebrewWords(Number(d))} ב${numberToHebrewWords(Number(m))}`)
+      .replace(/₪\s*(\d{1,3})(?:\.\d+)?/g, (_, n) => `${numberToHebrewWords(Number(n))} שקלים`)
+      .replace(/(\d{1,3})(?:\.\d+)?\s*₪/g, (_, n) => `${numberToHebrewWords(Number(n))} שקלים`)
+      .replace(/\b(\d{1,3})\b/g, (_, n) => numberToHebrewWords(Number(n)))
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!expanded) return [];
+    if (utf8ByteLength(expanded) <= maxChunkBytes) return [expanded];
+
+    const out = [];
+    let rest = expanded;
+    while (rest) {
+      if (utf8ByteLength(rest) <= maxChunkBytes) {
+        out.push(rest);
+        break;
+      }
+      // מוצאים נקודת חיתוך טבעית (סוף משפט / פסיק / רווח) בתוך תקרת הבתים
+      let maxChars = Math.min(rest.length, Math.floor(maxChunkBytes / 2));
+      while (maxChars < rest.length && utf8ByteLength(rest.slice(0, maxChars + 1)) <= maxChunkBytes) {
+        maxChars++;
+      }
+      let cut = -1;
+      for (const sep of [". ", "? ", "! ", "؟ ", "، ", ", ", " – ", " - ", ": ", " "]) {
+        const idx = rest.lastIndexOf(sep, maxChars);
+        if (idx >= Math.floor(maxChars * 0.35)) {
+          cut = idx + sep.length;
+          break;
+        }
+      }
+      if (cut <= 0) cut = Math.max(1, maxChars);
+      const piece = rest.slice(0, cut).trim();
+      if (piece) out.push(piece);
+      rest = rest.slice(cut).trim();
     }
-    return txt;
+    return out.filter(Boolean);
   }
 
   function friendlyHttpError(status, code, msg) {
@@ -290,14 +359,17 @@
         throw err;
       }
 
-      const audio = await response.blob();
-      if (!audio || !audio.type || !audio.type.startsWith("audio/") || !audio.size) {
+      const rawBlob = await response.blob();
+      const mime = String(rawBlob?.type || "").toLowerCase();
+      const looksTextErr = mime.includes("json") || mime.includes("html") || mime.startsWith("text/");
+      if (!rawBlob || rawBlob.size < 120 || looksTextErr) {
         const err = new Error("invalid_audio");
         err.code = "invalid_audio";
         err.userMessage = "התקבל קובץ שמע לא תקין משרת שאולי";
         throw err;
       }
-      return audio;
+      if (mime.startsWith("audio/")) return rawBlob;
+      return new Blob([rawBlob], { type: format === "wav" ? "audio/wav" : "audio/mpeg" });
     } finally {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onExtAbort);
@@ -333,53 +405,65 @@
   async function speak(rawText, { onEnded = null, onError = null, timeoutMs = 45000 } = {}) {
     stop();
     const mySeq = playSeq;
+    const chunks = splitChunks(rawText);
+    if (!chunks.length) {
+      if (typeof onEnded === "function") { try { onEnded(); } catch {} }
+      return true;
+    }
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     activeAbortCtrl = ctrl;
 
     try {
-      const blob = await fetchAudioBlob(rawText, {
-        signal: ctrl ? ctrl.signal : null,
-        timeoutMs
-      });
-      if (mySeq !== playSeq) return false;
-      activeAbortCtrl = null;
+      let nextPromise = fetchAudioBlob(chunks[0], { signal: ctrl ? ctrl.signal : null, timeoutMs });
+      for (let i = 0; i < chunks.length; i++) {
+        const blob = await nextPromise;
+        if (mySeq !== playSeq) return false;
+        nextPromise = (i + 1 < chunks.length)
+          ? fetchAudioBlob(chunks[i + 1], { signal: ctrl ? ctrl.signal : null, timeoutMs })
+          : null;
 
-      const url = URL.createObjectURL(blob);
-      activeObjectUrl = url;
-      const audio = new Audio();
-      audio.setAttribute("playsinline", "true");
-      audio.setAttribute("webkit-playsinline", "true");
-      audio.volume = 1.0;
-      activeAudio = audio;
+        const url = URL.createObjectURL(blob);
+        activeObjectUrl = url;
+        const audio = new Audio();
+        audio.setAttribute("playsinline", "true");
+        audio.setAttribute("webkit-playsinline", "true");
+        audio.volume = 1.0;
+        activeAudio = audio;
 
-      return await new Promise((resolve) => {
-        let settled = false;
-        const finish = (ok, errObj = null) => {
-          if (settled) return;
-          settled = true;
-          if (activeObjectUrl === url) {
-            try { URL.revokeObjectURL(url); } catch {}
-            activeObjectUrl = null;
-          } else {
-            try { URL.revokeObjectURL(url); } catch {}
+        const okChunk = await new Promise((resolve) => {
+          let settled = false;
+          const finishChunk = (ok, errObj = null) => {
+            if (settled) return;
+            settled = true;
+            if (activeObjectUrl === url) {
+              try { URL.revokeObjectURL(url); } catch {}
+              activeObjectUrl = null;
+            } else {
+              try { URL.revokeObjectURL(url); } catch {}
+            }
+            if (activeAudio === audio) activeAudio = null;
+            if (!ok && errObj && i === 0) {
+              if (typeof onError === "function") { try { onError(errObj); } catch {} }
+            }
+            resolve(ok);
+          };
+          audio.onended = () => finishChunk(true);
+          audio.onerror = () => finishChunk(false, new Error("audio_playback_failed"));
+          audio.src = url;
+          const p = audio.play();
+          if (p && typeof p.catch === "function") {
+            p.catch((e) => finishChunk(false, e));
           }
-          if (activeAudio === audio) activeAudio = null;
-          if (ok) {
-            if (typeof onEnded === "function") { try { onEnded(); } catch {} }
-          } else {
-            if (typeof onError === "function") { try { onError(errObj); } catch {} }
-          }
-          resolve(ok);
-        };
+        });
 
-        audio.onended = () => finish(true);
-        audio.onerror = () => finish(false, new Error("audio_playback_failed"));
-        audio.src = url;
-        const p = audio.play();
-        if (p && typeof p.catch === "function") {
-          p.catch((e) => finish(false, e));
+        if (!okChunk || mySeq !== playSeq) {
+          if (nextPromise) nextPromise.catch(() => {});
+          return false;
         }
-      });
+      }
+      activeAbortCtrl = null;
+      if (typeof onEnded === "function") { try { onEnded(); } catch {} }
+      return true;
     } catch (e) {
       if (mySeq === playSeq) {
         cleanupActivePlayback();
@@ -402,6 +486,7 @@
     clearToken,
     isPersistEnabled,
     prepareShauliText,
+    splitChunks,
     numberToHebrewWords,
     timeToHebrewWords,
     checkHealth,

@@ -1141,7 +1141,9 @@
     { name: "plan_travel", description: "חישוב מחדש של זמני נסיעה אוטומטיים לאירועים עם יעד בטווח ימים קרוב (נקודת מוצא: אירוע קודם / עבודה / בית). התראה תופעל רק ליציאה להלוך.",
       parameters: { type: "OBJECT", properties: { days: { type: N } } } },
     { name: "check_problems", description: "בדיקת בעיות ביומן ובכספים: חפיפות (כולל התנגשות עם זמני נסיעה), משימות באיחור, עומס יתר, וחריגות תקציב.",
-      parameters: { type: "OBJECT", properties: { days: { type: N } } } }
+      parameters: { type: "OBJECT", properties: { days: { type: N } } } },
+    { name: "web_search", description: "חיפוש חי בגוגל ואימות מידע באינטרנט בזמן אמת (עובדות, שעות פתיחה, כתובות וטלפונים של עסקים, מזג אוויר, זמני היום/שבת/חגים, מחירים, חדשות, תאריכי אירועים/משחקים, או בדיקת קישור URL). הפעל בכל פעם שהמשתמש מבקש לחפש/לבדוק בגוגל או כשצריך לאמת מידע חיצוני.",
+      parameters: { type: "OBJECT", properties: { query: { type: S, description: "שאילתת החיפוש הממוקדת לגוגל" }, url: { type: S, description: "אופציונלי: כתובת אתר ספציפית לבדיקה" } }, required: ["query"] } }
   ];
 
   async function setTravelPlaces({ home_address, work_address }) {
@@ -1204,7 +1206,15 @@
     return { error: "פעולה לא מוכרת (list / add / delete)" };
   }
 
+  async function webSearchTool({ query, url }) {
+    if (!window.GihariAgent || typeof window.GihariAgent.searchWeb !== "function") {
+      return { error: "מנוע החיפוש בגוגל לא זמין" };
+    }
+    return await window.GihariAgent.searchWeb({ query, url });
+  }
+
   const handlers = {
+    web_search: webSearchTool,
     suggest_slots: suggestSlotsTool,
     manage_gihari_rules: manageGihariRules,
     get_schedule: getSchedule,
