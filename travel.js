@@ -7,6 +7,8 @@
   const LS_HOME = "bnapp_travel_home_v1";
   const LS_PLACES = "bnapp_travel_places_v1";
   const LS_RECENT = "bnapp_travel_recent_v1";
+  const LS_LEARNED = "bnapp_travel_learned_v1";
+  const LS_VENUE_CACHE = "bnapp_travel_venue_cache_v1";
 
   // קפיצות: רבע שעה עד שעה, ואז חצי שעה עד שעתיים
   const PRESETS = [15, 30, 45, 60, 90, 120];
@@ -87,13 +89,62 @@
   }
 
   /** קואורדינטות עיר מהטבלה המובנית של האפליקציה (גיבוי כשאין תוצאה לכתובת מלאה) */
-  function cityCoordsFromText(addr) {
+  function detectCityInText(addr) {
     let table = null;
     try { table = (typeof ISRAEL_CITIES_COORDS !== "undefined") ? ISRAEL_CITIES_COORDS : null; } catch { table = null; }
-    if (!table) return null;
     const text = String(addr || "");
-    const names = Object.keys(table).sort((a, b) => b.length - a.length);
-    for (const n of names) if (text.includes(n)) return table[n];
+    if (table) {
+      const names = Object.keys(table).sort((a, b) => b.length - a.length);
+      for (const n of names) {
+        if (text.includes(n)) return { name: n, pt: table[n] };
+      }
+    }
+    if (typeof CITIES !== "undefined" && Array.isArray(CITIES)) {
+      const sorted = CITIES.slice().sort((a, b) => b.length - a.length);
+      for (const c of sorted) {
+        if (text.includes(c)) return { name: c.replace(/-/g, " "), pt: table?.[c] || null };
+      }
+    }
+    return null;
+  }
+
+  function cityCoordsFromText(addr) {
+    return detectCityInText(addr)?.pt || null;
+  }
+
+  async function openMeteoCityGeocode(cityName) {
+    if (!cityName) return null;
+    try {
+      const j = await fetchJson(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=3&language=he&format=json`,
+        4500
+      );
+      const il = (j?.results || []).find((r) => String(r.country_code || "").toUpperCase() === "IL") || j?.results?.[0];
+      if (il && Number.isFinite(Number(il.latitude))) {
+        return { lat: Number(il.latitude), lon: Number(il.longitude) };
+      }
+    } catch {}
+    return null;
+  }
+
+  async function photonAddressGeocode(raw, expectedCity) {
+    try {
+      const j = await fetchJson(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(raw)}&lat=31.973&lon=34.7925&limit=5`,
+        5000
+      );
+      const feats = (j?.features || []).filter((f) => String(f?.properties?.countrycode || "").toUpperCase() === "IL");
+      for (const f of feats) {
+        const p = f?.properties || {};
+        const coords = f?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) continue;
+        if (expectedCity) {
+          const hay = `${p.city || ""} ${p.district || ""} ${p.name || ""}`;
+          if (!hay.includes(expectedCity)) continue; // מונע התאמה שגויה של שם רחוב לעיר אחרת!
+        }
+        return { lat: Number(coords[1]), lon: Number(coords[0]) };
+      }
+    } catch {}
     return null;
   }
 
@@ -101,17 +152,24 @@
     const key = norm(addr);
     const geo = readLS(LS_GEO, {});
     if (geo[key]) return geo[key];
-    // שרשרת ניסוחים: כתובת מלאה ← בלי מספרי בית/סימנים ← החלק האחרון (עיר)
+    // שרשרת ניסוחים: כתובת מלאה ← עם פסיק לפני העיר ← בלי מספרי בית ← Photon מאומת עיר ← קואורדינטות עיר
     const raw = String(addr || "").trim();
+    const detected = detectCityInText(raw);
+    const cityName = detected?.name || "";
     const noNum = raw.replace(/[0-9]+[א-ת]?/g, " ").replace(/\s+/g, " ").trim();
-    const lastPart = raw.split(",").pop().trim();
-    const variants = Array.from(new Set([raw, noNum, lastPart].filter(Boolean)));
+    const lastPart = raw.includes(",") ? raw.split(",").pop().trim() : cityName;
+    const withComma = (cityName && !raw.includes(",") && raw !== cityName)
+      ? raw.replace(cityName, `, ${cityName}`).replace(/\s+,/g, ",").replace(/,\s*,/g, ",").trim()
+      : "";
+    const variants = Array.from(new Set([raw, withComma, noNum, lastPart].filter(Boolean)));
     let pt = null;
     for (const q of variants) {
       try { pt = await nominatim(q); } catch { pt = null; }
       if (pt) break;
     }
-    if (!pt) pt = cityCoordsFromText(raw);
+    if (!pt) pt = await photonAddressGeocode(raw, cityName);
+    if (!pt) pt = detected?.pt || cityCoordsFromText(raw);
+    if (!pt && (cityName || raw)) pt = await openMeteoCityGeocode(cityName || raw);
     if (!pt) throw new Error("not found");
     geo[key] = pt;
     writeLS(LS_GEO, geo);
@@ -145,9 +203,10 @@
           }
         } catch {}
       }
-      // Fallback: מרחק אווירי x1.4 ב-40 קמ"ש (לא נשמר קבוע)
+      // Fallback: מרחק אווירי x1.4 (עירוני 40 קמ"ש, בינעירוני >25 ק"מ ב-75 קמ"ש; לא נשמר קבוע)
       const km = haversineKm(a, b) * 1.4;
-      return { minutes: roundUp5((km / 40) * 60), source: "approx" };
+      const speedKmh = km > 25 ? 75 : 40;
+      return { minutes: roundUp5((km / speedKmh) * 60), source: "approx" };
     } catch {
       return null;
     }
@@ -211,7 +270,10 @@
     const chipsRow = $("#travelPlaceChips");
     const presetRow = $("#travelPresetRow");
 
-    let reqId = 0, debounce = null;
+    let reqId = 0, debounce = null, titleDebounce = null, userClearedAddr = false;
+    const titleInput = form.elements["title"];
+    const ownerInput = form.elements["owner"];
+    const lookupBtn = $("#travelLookupPlace");
 
     const getMin = () => Number(hidMin.value) || 0;
     function setMin(v, { bump = true } = {}) {
@@ -235,6 +297,11 @@
       const items = [];
       items.push({ label: "🏠 בית", addr: home, isHome: true });
       getPlaces().forEach((p) => items.push({ label: "📍 " + p.name, addr: p.addr }));
+      getLearnedPlaces().slice(0, 6).forEach((lp) => {
+        if (!items.some((i) => norm(i.addr) === norm(lp.addr) || norm(i.label.replace(/^.\s*/, "")) === norm(lp.label))) {
+          items.push({ label: "🧠 " + lp.label, addr: lp.addr });
+        }
+      });
       getRecent().forEach((a) => {
         if (!items.some((i) => norm(i.addr) === norm(a))) items.push({ label: "🕘 " + (a.length > 16 ? a.slice(0, 15) + "…" : a), addr: a });
       });
@@ -296,13 +363,83 @@
     stepNum.onblur = () => setMin(getMin(), { bump: false });
     roundSw.onclick = () => setRound(hidRound.value !== "1");
     roundSw.onkeydown = (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); roundSw.click(); } };
-    addrInput.oninput = () => recalc(false);
+    addrInput.oninput = () => {
+      if (!(addrInput.value || "").trim()) userClearedAddr = true;
+      recalc(false);
+    };
     form.elements["startTime"].addEventListener("change", () => recalc(false));
+
+    // השלמה אוטומטית חכמה מהכותרת (קודם מהזיכרון כמו "ציפורניים" -> "ישראל שמיט 5 חריש", ואם זה מקום מוכר – מחיפוש ברשת)
+    async function tryAutoFillFromTitle(forceOnline = false) {
+      const curAddr = (addrInput.value || "").trim();
+      const titleVal = (titleInput?.value || "").trim();
+      if (!forceOnline && (curAddr || userClearedAddr || titleVal.length < 3)) return;
+      const queryForLookup = curAddr && forceOnline ? curAddr : titleVal;
+      if (!queryForLookup) return;
+      const ownerVal = ownerInput?.value || stateObj()?.currentUser || "binyamin";
+
+      // 1) בדיקה מיידית בזיכרון הכתובות של המשתמש
+      if (!curAddr) {
+        const mem = lookupRememberedAddress(titleVal, ownerVal);
+        if (mem && mem.addr) {
+          addrInput.value = mem.addr;
+          setNote(`🧠 כתובת מהזיכרון (${mem.label}): ${mem.addr}`);
+          await recalc(true);
+          return;
+        }
+      }
+
+      // 2) חיפוש כתובת ברשת/גוגל (אוטומטית אם הכותרת נשמעת כמו מקום אמיתי, או ידנית בלחיצה על 🔎)
+      if (!forceOnline && !looksLikeSearchableVenue(titleVal, form.elements["description"]?.value || "")) return;
+      const myLookupReq = ++reqId;
+      setNote(`🔍 מחפש כתובת ל״${queryForLookup}״…`);
+      const found = await resolveVenueOnline(queryForLookup, { force: forceOnline });
+      if (myLookupReq !== reqId) return;
+      if (!found || !found.addr) {
+        if (forceOnline) setNote("ℹ️ לא נמצאה כתובת מדויקת – ניתן להקליד עיר או רחוב");
+        else setNote("");
+        return;
+      }
+      if (!forceOnline && (addrInput.value || "").trim()) return;
+      addrInput.value = found.addr;
+      await recalc(true);
+    }
+
+    if (titleInput) {
+      titleInput.addEventListener("input", () => {
+        clearTimeout(titleDebounce);
+        if ((addrInput.value || "").trim() || userClearedAddr) return;
+        // מהזיכרון – מיידי; מרשת – אחרי השהיה קצרה בסיום הקלדה
+        const t = (titleInput.value || "").trim();
+        const mem = t.length >= 3 ? lookupRememberedAddress(t, ownerInput?.value) : null;
+        if (mem?.addr) {
+          titleDebounce = setTimeout(() => tryAutoFillFromTitle(false), 350);
+        } else {
+          titleDebounce = setTimeout(() => tryAutoFillFromTitle(false), 1100);
+        }
+      });
+      titleInput.addEventListener("blur", () => {
+        clearTimeout(titleDebounce);
+        tryAutoFillFromTitle(false);
+      });
+    }
+    if (lookupBtn) {
+      lookupBtn.onclick = () => {
+        userClearedAddr = false;
+        tryAutoFillFromTitle(true);
+      };
+    }
+
     $("#travelSavePlace").onclick = () => {
       const a = (addrInput.value || "").trim();
       if (!a) return;
-      const n = window.prompt("שם למיקום (למשל: עבודה, הורים):", "");
-      if (n) { savePlace(n, a); renderChips(); }
+      const defaultName = (titleInput?.value || "").trim();
+      const n = window.prompt("שם למיקום (למשל: ציפורניים, הורים, מספרה):", defaultName);
+      if (n) {
+        savePlace(n, a);
+        rememberAddress(n, a, ownerInput?.value);
+        renderChips();
+      }
     };
     $("#travelHomeSave").onclick = () => {
       setHome($("#travelHomeInput").value);
@@ -310,16 +447,20 @@
       renderChips();
       if ((addrInput.value || "").trim()) recalc(true);
     };
-    $("#travelClear").onclick = () => { setMin(0); setNote(""); };
+    $("#travelClear").onclick = () => { userClearedAddr = true; addrInput.value = ""; setMin(0); setNote(""); };
 
     // --- אתחול ערכים ---
     ctx.apply = (ev) => {
+      userClearedAddr = false;
       addrInput.value = ev ? getLocation(ev) : (addrInput.value || "");
       setMin(ev?.travelToMinutes || 0, { bump: false });
       setRound(ev ? ev.isRoundTrip !== false && (ev.isRoundTrip === true || ev.travelFromMinutes > 0) : true);
       setNote("");
       $("#travelHomeBox").classList.add("hidden");
       renderChips();
+      if (!ev && !addrInput.value && (titleInput?.value || "").trim()) {
+        setTimeout(() => tryAutoFillFromTitle(false), 100);
+      }
     };
     ctx.apply(ctx.ev || null);
   }
@@ -377,23 +518,422 @@
     "מגדל העמק", "רמת ישי", "קדימה", "צורן", "תל מונד", "כוכב יאיר", "אבן יהודה", "כפר יונה", "פרדסיה", "טייבה", "טירה",
     "קלנסווה", "אלעד", "ראש העין", "שוהם", "מזכרת בתיה", "גדרה", "גן יבנה", "קריית עקרון", "באר יעקב", "נס ציונה",
     "מבשרת ציון", "מעלה אדומים", "אריאל", "מודיעין עילית", "ביתר עילית", "גבעת זאב", "אילות", "רהט", "תל השומר", "סביון",
-    "גני תקווה", "אזור", "בית דגן", "מקווה ישראל", "מקוה ישראל", "עתלית", "חוף כרמל", "דור", "מגדיאל", "נתניה"
+    "גני תקווה", "אזור", "בית דגן", "מקווה ישראל", "מקוה ישראל", "עתלית", "חוף כרמל", "דור", "מגדיאל", "נתניה",
+    "חריש", "פרדס חנה כרכור", "כרכור", "יהוד מונוסון", "נתב\"ג", "נתבג", "נמל התעופה בן גוריון"
   ];
   const CITY_RES = Array.from(new Set(CITIES))
     .sort((a, b) => b.length - a.length)
     .map((c) => ({ c, re: new RegExp(`(^|[\\s,(\\-–/])[בלמהו]{0,2}${c.replace(/[-\s]/g, "[\\s-]")}(?=$|[\\s,.)!?\\-–:;/])`) }));
-  const REMOTE_RE = /(זום|zoom|אונליין|online|טלפונית|שיחת\s*וידאו|שיחת\s*טלפון|teams|google\s*meet|וירטואלי)/i;
+  const REMOTE_RE = /(זום|zoom|אונליין|online|טלפונית|שיחת\s*וידאו|שיחת\s*טלפון|להתקשר\s*ל|טלפון\s*ל|וואטסאפ|whatsapp|teams|google\s*meet|וירטואלי)/i;
+
+  // =====================================================================
+  //  זיכרון כתובות חכם (למידה אוטומטית מכל אירוע/משימה + סנכרון Firebase)
+  //  לדוגמה: "ציפורניים לננה" -> "ישראל שמיט 5 חריש" יזכור גם "ציפורניים"
+  //  וגם חיפוש אוטומטי בגוגל/רשת כשיש שם של מקום אמיתי בלי כתובת!
+  // =====================================================================
+  const STOP_SOLO_PLACE_KEYS = new Set([
+    "פגישה", "פגישת", "תור", "נסיעה", "לנסוע", "ללכת", "אירוע", "משימה", "סידור", "סידורים",
+    "קניות", "רופא", "בדיקה", "בדיקת", "חתונה", "יום הולדת", "ארוחה", "ארוחת", "מסעדה", "קפה",
+    "לימוד", "ללמוד", "שיעור", "אימון", "כושר", "ספורט", "עבודה", "בית", "הבית", "ננה", "בנימין",
+    "לננה", "לבנימין", "משותף", "איסוף", "הקפצה", "ביקור", "קפיצה", "תזכורת", "שיחה"
+  ]);
+
+  const NON_TRAVEL_HOME_RE = /^(מקלחת|שינה|שטיפת\s*(ה)?כלים|לשטוף\s*(את\s*)?(ה)?כלים|כביסה|לתלות\s*כביסה|לקפל\s*כביסה|הפעלת\s*מכונה|לנקות|ניקיון|סידור\s*(ה)?בית|לסדר\s*(את\s*)?(ה)?(בית|חדר|ארון|מטבח)|בישול|הכנת\s*אוכל|להכין\s*אוכל|ארוחת\s*(בוקר|צהריים|ערב)|קקי|תשלום|לשלם|העברת\s*כסף|להעביר\s*כסף|כתיבת|לכתוב|לקרוא|קריאה|ללמוד\s*(גמרא|תורה|קודש)|לימוד\s*(גמרא|תורה|קודש)|מנוחה|שנ״צ|שנצ)(\s|$)/i;
+
+  const VENUE_HINT_RE = /(קניון|איקאה|ikea|סינמה\s*סיטי|יס\s*פלאנט|בית\s*(ה)?חולים|מרכז\s*רפואי|איכילוב|שיבא|תל\s*השומר|בלינסון|בילינסון|אסף\s*הרופא|שמיר|וולפסון|קפלן|הדסה|שערי\s*צדק|רמב״ם|רמבם|סורוקה|מאיר|לניאדו|מעייני\s*הישועה|אסותא|קופת\s*חולים|מרפאת|מכון\s+|אולם\s+|גני\s*אירועים|מסעדת\s+|קפה\s+|פארק\s+|חוף\s+|נמל\s+|נתב״ג|נתב"ג|נתבג|טרמינל|תחנת\s*רכבת|סניף\s+|דואר\s+|משרד\s*הפנים|רשות\s*האוכלוסין|ביטוח\s*לאומי|משרד\s*הרישוי|מוסך\s+|מספרת\s+|סטודיו\s+|הולמס\s*פלייס|פרופיט|קאנטרי\s+|אצטדיון|היכל\s+|תיאטרון|מוזיאון|ספארי|גן\s*חיות|מלון\s+|צימר\s+|ישיבת\s+|בית\s*כנסת|אוניברסיטת|מכללת|נסיעה\s+ל|לנסוע\s+ל|להגיע\s+ל)/i;
+
+  const GENERIC_VENUE_WORDS = new Set([
+    "בית", "חולים", "החולים", "מרכז", "רפואי", "קניון", "קופת", "מרפאת", "מרפאה", "סניף",
+    "מסעדת", "מסעדה", "קפה", "אולם", "אירועים", "גני", "פארק", "חוף", "מלון", "מוסך",
+    "מספרת", "מספרה", "סטודיו", "מכון", "תחנת", "רכבת", "דואר", "בנק", "נסיעה", "לנסוע",
+    "ללכת", "להגיע", "תור", "פגישה", "ביקור", "אצל", "של", "עם", "לננה", "לבנימין"
+  ]);
+
+  const ACTION_PREFIX_RE = /^\s*(תור\s+ל|תור\s+אצל|תור\s+ב|נסיעה\s+ל|נסיעה\s+אל|לנסוע\s+ל|לנסוע\s+אל|ללכת\s+ל|ללכת\s+אצל|להגיע\s+ל|לקפוץ\s+ל|ביקור\s+ב|ביקור\s+אצל|איסוף\s+מ|הקפצה\s+ל|פגישה\s+ב|פגישה\s+עם|פגישה\s+אצל)\s*/i;
+
+  function stripPunctAndTime(raw) {
+    return String(raw || "")
+      .replace(/\b([01]?\d|2[0-3]):[0-5]\d\b/g, " ")
+      .replace(/[()[\]{}"'״׳!?.,;:•|]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function cleanPlacePhrase(raw) {
+    return stripPunctAndTime(raw).replace(ACTION_PREFIX_RE, "").trim();
+  }
+
+  function stripOwnerWords(phrase) {
+    return String(phrase || "")
+      .replace(/\s+(לננה|של\s+ננה|עם\s+ננה|עבור\s+ננה|לבנימין|של\s+בנימין|עם\s+בנימין|עבור\s+בנימין|לנו|שלי|שלו|שלה)\s*$/i, "")
+      .replace(/^(לננה|לבנימין)\s+/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function isUsablePlaceAlias(k) {
+    const clean = norm(k);
+    if (!clean || clean.length < 3) return false;
+    const words = clean.split(" ").filter(Boolean);
+    if (words.length === 1 && STOP_SOLO_PLACE_KEYS.has(words[0])) return false;
+    if (words.every((w) => STOP_SOLO_PLACE_KEYS.has(w))) return false;
+    return true;
+  }
+
+  function extractPlaceKeys(title) {
+    const rawClean = stripPunctAndTime(title);
+    const full = cleanPlacePhrase(title);
+    const core = stripOwnerWords(full);
+    const out = [];
+    for (const candidate of [rawClean, full, core]) {
+      const n = norm(candidate);
+      if (isUsablePlaceAlias(n) && !out.includes(n)) out.push(n);
+    }
+    return out;
+  }
+
+  function readLearnedMap() {
+    const local = readLS(LS_LEARNED, {});
+    const cloud = stateObj()?.settings?.learnedPlaces;
+    const merged = { ...(local && typeof local === "object" ? local : {}) };
+    if (cloud && typeof cloud === "object") {
+      Object.entries(cloud).forEach(([id, item]) => {
+        if (!item || !item.addr) return;
+        if (!merged[id] || (Number(item.updatedAt) || 0) >= (Number(merged[id].updatedAt) || 0)) {
+          merged[id] = item;
+        }
+      });
+    }
+    return merged;
+  }
+
+  function syncLearnedFromCloud(cloudObj) {
+    if (!cloudObj || typeof cloudObj !== "object") return;
+    const merged = readLearnedMap();
+    writeLS(LS_LEARNED, merged);
+  }
+
+  function getLearnedPlaces() {
+    return Object.values(readLearnedMap())
+      .filter((x) => x && x.addr && x.label)
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  }
+
+  function makePlaceId(keyStr) {
+    let h = 5381;
+    const s = norm(keyStr);
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i);
+    return "pl_" + (h >>> 0).toString(36);
+  }
+
+  /** לומד ושומר כתובת לאירוע/משימה (גם מקומית וגם בענן settings/learnedPlaces) */
+  function rememberAddress(title, addr, owner) {
+    const cleanAddr = String(addr || "").trim();
+    const rawTitle = String(title || "").trim();
+    if (!cleanAddr || !rawTitle || REMOTE_RE.test(rawTitle)) return null;
+    // אם הכותרת זהה ממש לכתובת – אין מה ללמוד ככינוי
+    if (norm(rawTitle) === norm(cleanAddr)) return null;
+    const aliases = extractPlaceKeys(rawTitle);
+    if (!aliases.length) return null;
+
+    const primaryKey = aliases[aliases.length - 1]; // המפתח המזוקק (למשל "ציפורניים")
+    const id = makePlaceId(primaryKey);
+    const all = readLearnedMap();
+    const prev = all[id];
+    const mergedAliases = Array.from(new Set([...(Array.isArray(prev?.aliases) ? prev.aliases : []), ...aliases]));
+    const label = cleanPlacePhrase(rawTitle) || rawTitle;
+    const entry = {
+      id,
+      label: label.slice(0, 60),
+      aliases: mergedAliases.slice(0, 8),
+      addr: cleanAddr,
+      owner: owner || stateObj()?.currentUser || "shared",
+      updatedAt: Date.now()
+    };
+    all[id] = entry;
+    writeLS(LS_LEARNED, all);
+    const S = stateObj();
+    if (S && S.settings) {
+      S.settings.learnedPlaces = { ...(S.settings.learnedPlaces || {}), [id]: entry };
+    }
+    try {
+      if (dbObj() && typeof set === "function" && typeof ref === "function") {
+        set(ref(db, `settings/learnedPlaces/${id}`), entry).catch(() => {});
+      }
+    } catch {}
+    return entry;
+  }
+
+  function forgetAddress(queryOrId) {
+    const q = norm(queryOrId);
+    if (!q) return null;
+    const all = readLearnedMap();
+    let target = all[queryOrId] || null;
+    if (!target) {
+      target = Object.values(all).find((it) =>
+        it && (norm(it.label) === q || (it.aliases || []).some((a) => norm(a) === q) || norm(it.label).includes(q))
+      ) || null;
+    }
+    if (!target) return null;
+    delete all[target.id];
+    writeLS(LS_LEARNED, all);
+    const S = stateObj();
+    if (S?.settings?.learnedPlaces) delete S.settings.learnedPlaces[target.id];
+    try {
+      if (dbObj() && typeof set === "function" && typeof ref === "function") {
+        set(ref(db, `settings/learnedPlaces/${target.id}`), null).catch(() => {});
+      }
+    } catch {}
+    return target;
+  }
+
+  function escapeRe(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function phraseAppearsIn(hay, needle) {
+    const h = norm(hay), n = norm(needle);
+    if (!h || !n) return false;
+    if (h === n) return true;
+    const re = new RegExp(`(^|[\\s,(\\-–/])[בלמהו]?${escapeRe(n)}(?=$|[\\s,.)!?\\-–:;/])`, "i");
+    return re.test(h);
+  }
+
+  /** מחפש כתובת שמורה בזיכרון (1. learnedPlaces, 2. צ'יפים שמורים, 3. היסטוריית אירועים ביומן) */
+  function lookupRememberedAddress(title, owner) {
+    const raw = String(title || "").trim();
+    if (!raw || REMOTE_RE.test(raw)) return null;
+    const qKeys = extractPlaceKeys(raw);
+    const cleanFull = norm(cleanPlacePhrase(raw));
+    const list = getLearnedPlaces();
+
+    // א. התאמה מדויקת לכינוי שנלמד (עם עדיפות לאותו owner)
+    let best = null;
+    let bestScore = 0;
+    for (const item of list) {
+      const aliases = Array.isArray(item.aliases) ? item.aliases : [norm(item.label)];
+      let sc = 0;
+      for (const al of aliases) {
+        if (!al) continue;
+        if (qKeys.includes(al) || cleanFull === al) sc = Math.max(sc, 100 + al.length);
+        else if (al.length >= 4 && phraseAppearsIn(cleanFull || raw, al)) sc = Math.max(sc, 70 + al.length);
+      }
+      if (sc > 0) {
+        if (owner && item.owner && item.owner === owner) sc += 8;
+        if (sc > bestScore) { bestScore = sc; best = item; }
+      }
+    }
+    if (best) return { addr: best.addr, label: best.label, source: "learned" };
+
+    // ב. צ'יפים שמורים ידנית (LS_PLACES, למשל "הורים")
+    for (const p of getPlaces()) {
+      if (!p?.name || !p?.addr) continue;
+      if (phraseAppearsIn(cleanFull || raw, p.name)) {
+        return { addr: p.addr, label: p.name, source: "saved_place" };
+      }
+    }
+
+    // ג. סריקת היסטוריית אירועים קיימים ביומן שיש להם כתובת מפורשת
+    if (qKeys.length) {
+      const eventsByDay = stateObj()?.cache?.events || {};
+      const dayKeys = Object.keys(eventsByDay).sort().reverse();
+      for (const dk of dayKeys) {
+        const dayObj = eventsByDay[dk] || {};
+        for (const ev of Object.values(dayObj)) {
+          if (!ev || ev.isDefault) continue;
+          const evLoc = getLocation(ev);
+          if (!evLoc || ev.travelAuto && !ev.address) continue;
+          const evKeys = extractPlaceKeys(ev.title || "");
+          if (evKeys.some((k) => qKeys.includes(k))) {
+            return { addr: evLoc, label: ev.title || evLoc, source: "history" };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function isDefinitelyNonTravelTask(title, desc) {
+    const t = String(title || "").trim();
+    const full = [t, desc].filter(Boolean).join(" ").trim();
+    if (!t || REMOTE_RE.test(full)) return true;
+    if (NON_TRAVEL_HOME_RE.test(t) && !VENUE_HINT_RE.test(full)) return true;
+    return false;
+  }
+
+  function looksLikeSearchableVenue(title, desc) {
+    const full = [title, desc].filter(Boolean).join(" ").trim();
+    if (!full || isDefinitelyNonTravelTask(title, desc)) return false;
+    if (VENUE_HINT_RE.test(full)) return true;
+    // ביטוי כמו "אצל ד״ר כהן בחולון" או "פגישה ב<מקום>" עם עיר או 2+ מילים ייחודיות
+    if (/(?:ב-|ב|אצל\s+|לנסוע\s+ל|נסיעה\s+ל)[א-ת0-9"״׳]{3,}\s+[א-ת]{3,}/.test(full)) {
+      const cleaned = cleanPlacePhrase(title);
+      if (cleaned.split(/\s+/).length >= 2 && !/^(ללמוד|לסדר|לנקות|להכין|לשלם|לבדוק|לכתוב|לקרוא)\b/.test(cleaned)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function distinctiveVenueTokens(q) {
+    return cleanPlacePhrase(q)
+      .replace(/[-\/]/g, " ")
+      .split(/\s+/)
+      .map((w) => w.replace(/^[בלמהו](?=[א-ת]{3,})/, "").toLowerCase())
+      .filter((w) => w.length >= 3 && !GENERIC_VENUE_WORDS.has(w) && !CITIES.some((c) => c.replace(/-/g, " ") === w));
+  }
+
+  /** חיפוש מקום/עסק אמיתי בישראל (Photon מאומת שם ייחודי -> גיבוי חיפוש גוגל/רשת דרך GihariAgent) */
+  async function resolveVenueOnline(rawQuery, { force = false } = {}) {
+    const cleanQ = stripOwnerWords(cleanPlacePhrase(rawQuery)) || String(rawQuery || "").trim();
+    if (!cleanQ || cleanQ.length < 2) return null;
+    if (!force && isDefinitelyNonTravelTask(cleanQ, "")) return null;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+
+    const cacheKey = norm(cleanQ);
+    const vCache = readLS(LS_VENUE_CACHE, {});
+    if (vCache[cacheKey] && (Date.now() - (vCache[cacheKey].ts || 0) < 30 * 86400 * 1000)) {
+      return vCache[cacheKey].addr ? { addr: vCache[cacheKey].addr, source: "venue_cache" } : null;
+    }
+
+    const distTokens = distinctiveVenueTokens(cleanQ);
+    const mentionedCity = detectCityInText(cleanQ)?.name || "";
+
+    // 1) בדיקה ב-Photon ישראל – מתקבל רק עבור מוסד/עסק אמיתי (לא סתם רחוב/תחנת אוטובוס!) ורק אם השם הייחודי מופיע בתוצאה
+    try {
+      const j = await fetchJson(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(cleanQ)}&lat=31.973&lon=34.7925&limit=6`,
+        5000
+      );
+      const il = (j?.features || []).filter((f) => String(f?.properties?.countrycode || "").toUpperCase() === "IL");
+      for (const f of il) {
+        const p = f?.properties || {};
+        if (p.osm_key === "highway" || p.osm_value === "bus_stop") continue; // לעולם לא להחזיר רחוב אקראי (כמו "רחוב איכילוב בפתח תקווה") או תחנת אוטובוס במקום מוסד!
+        const pName = norm(p.name || "");
+        const pCity = String(p.city || p.town || p.village || "").trim();
+        if (mentionedCity && pCity && !pCity.includes(mentionedCity) && !pName.includes(norm(mentionedCity))) continue;
+        const tokenMatched = distTokens.length === 0
+          ? Boolean(pName && pName.includes(norm(cleanQ)))
+          : distTokens.every((tk) => pName.includes(tk));
+        if (!tokenMatched) continue;
+        const parts = [
+          p.name,
+          p.street ? (p.housenumber ? `${p.street} ${p.housenumber}` : p.street) : "",
+          pCity || mentionedCity
+        ].filter(Boolean);
+        const dedupParts = [];
+        parts.forEach((pt) => { if (!dedupParts.some((x) => x.includes(pt))) dedupParts.push(pt); });
+        const formatted = dedupParts.join(", ");
+        if (formatted && (pCity || mentionedCity || p.street)) {
+          const coords = f?.geometry?.coordinates;
+          if (Array.isArray(coords) && coords.length >= 2) {
+            const geo = readLS(LS_GEO, {});
+            geo[norm(formatted)] = { lat: Number(coords[1]), lon: Number(coords[0]) };
+            writeLS(LS_GEO, geo);
+          }
+          vCache[cacheKey] = { addr: formatted, ts: Date.now() };
+          writeLS(LS_VENUE_CACHE, vCache);
+          return { addr: formatted, source: "photon" };
+        }
+      }
+    } catch {}
+
+    // 1.5) חיפוש ב-Nominatim ישראל למוסדות/עסקים בלבד (לא רחובות!)
+    try {
+      const wait = Math.max(0, 1100 - (Date.now() - lastGeoAt));
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      lastGeoAt = Date.now();
+      const nomArr = await fetchJson(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&namedetails=1&limit=4&accept-language=he&countrycodes=il&q=${encodeURIComponent(cleanQ)}`,
+        6000
+      );
+      if (Array.isArray(nomArr)) {
+        for (const item of nomArr) {
+          if (!item || item.category === "highway" || item.type === "bus_stop") continue;
+          const ad = item.address || {};
+          const nd = item.namedetails ? Object.values(item.namedetails).join(" ") : "";
+          const hay = norm(`${item.name || ""} ${nd}`);
+          const cityFound = String(ad.city || ad.town || ad.village || ad.municipality || "").trim();
+          if (mentionedCity && cityFound && !cityFound.includes(mentionedCity) && !hay.includes(norm(mentionedCity))) continue;
+          const tokenOk = distTokens.length === 0
+            ? hay.includes(norm(cleanQ))
+            : distTokens.every((tk) => hay.includes(tk));
+          if (!tokenOk) continue;
+          const road = String(ad.road || ad.pedestrian || "").trim();
+          const num = String(ad.house_number || "").trim();
+          const streetPart = road ? (num ? `${road} ${num}` : road) : "";
+          const placeTitle = String(item.name || "").trim();
+          const parts = [streetPart || placeTitle, cityFound || mentionedCity].filter(Boolean);
+          const formatted = parts.join(", ");
+          if (formatted && (cityFound || mentionedCity || streetPart)) {
+            if (Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon))) {
+              const geo = readLS(LS_GEO, {});
+              geo[norm(formatted)] = { lat: Number(item.lat), lon: Number(item.lon) };
+              writeLS(LS_GEO, geo);
+            }
+            vCache[cacheKey] = { addr: formatted, ts: Date.now() };
+            writeLS(LS_VENUE_CACHE, vCache);
+            return { addr: formatted, name: placeTitle || cleanQ, source: "nominatim_venue" };
+          }
+        }
+      }
+    } catch {}
+
+    // 2) חיפוש חי בגוגל/רשת + חילוץ כתובת מאומתת בישראל דרך GihariAgent (כולל קואורדינטות ויקיפדיה + Gemini)
+    try {
+      if (typeof window !== "undefined" && typeof window.GihariAgent?.resolvePlaceAddress === "function") {
+        const resolved = await window.GihariAgent.resolvePlaceAddress(cleanQ);
+        if (resolved && resolved.address) {
+          if (resolved.coords && Number.isFinite(resolved.coords.lat) && Number.isFinite(resolved.coords.lon)) {
+            const geo = readLS(LS_GEO, {});
+            geo[norm(resolved.address)] = { lat: Number(resolved.coords.lat), lon: Number(resolved.coords.lon) };
+            writeLS(LS_GEO, geo);
+          }
+          vCache[cacheKey] = { addr: resolved.address, ts: Date.now() };
+          writeLS(LS_VENUE_CACHE, vCache);
+          return { addr: resolved.address, name: resolved.name || cleanQ, source: "web_search" };
+        }
+      }
+    } catch {}
+
+    return null;
+  }
+
+  /** פותר כתובת לאירוע ללא כתובת: 1) זיכרון כתובות שנלמדו 2) מקום/עסק מחיפוש ברשת 3) עיר מפורשת בטקסט */
+  async function resolvePlaceForEvent({ title, description = "", owner = null, allowOnline = true } = {}) {
+    const t = String(title || "").trim();
+    if (!t || isDefinitelyNonTravelTask(t, description)) return null;
+
+    // 1) זיכרון כתובות ("ציפורניים" -> "ישראל שמיט 5 חריש")
+    const mem = lookupRememberedAddress(t, owner);
+    if (mem?.addr) return { addr: mem.addr, label: mem.label, source: "memory" };
+
+    // 2) אם הכותרת מציינת מקום/מוסד/עסק ספציפי – נחפש את כתובתו המדויקת ברשת
+    if (allowOnline && looksLikeSearchableVenue(t, description)) {
+      const online = await resolveVenueOnline([t, description].filter(Boolean).join(" "));
+      if (online?.addr) return { addr: online.addr, label: online.name || t, source: "web_lookup" };
+    }
+
+    // 3) עיר מפורשת בטקסט (למשל "חתונה בראשון לציון")
+    const text = [t, description].filter(Boolean).join(" . ");
+    for (const { c, re } of CITY_RES) {
+      if (re.test(text)) return { addr: c.replace(/-/g, " "), label: c, source: "city_text" };
+    }
+    return null;
+  }
 
   function getTitleAndDesc(ev) {
     return [ev?.title, ev?.description].filter(Boolean).join(" . ");
   }
 
-  /** @returns {{addr:string, source:"location"|"text"}|null} */
+  /** @returns {{addr:string, source:"location"|"memory"|"text"}|null} */
   function extractDestination(ev) {
     const loc = getLocation(ev);
     if (loc) return { addr: loc, source: "location" };
     const text = getTitleAndDesc(ev);
     if (!text || REMOTE_RE.test(text)) return null;
+    const mem = lookupRememberedAddress(ev?.title || "", ev?.owner);
+    if (mem?.addr) return { addr: mem.addr, source: "memory" };
     for (const { c, re } of CITY_RES) {
       if (re.test(text)) return { addr: c.replace(/-/g, " "), source: "text" };
     }
@@ -555,7 +1095,17 @@
       const id = ev._id || rawId;
       const manual = (Number(ev.travelToMinutes) > 0 || Number(ev.travelFromMinutes) > 0) && !ev.travelAuto;
       if (manual) continue;
-      const dest = extractDestination(ev);
+      let dest = extractDestination(ev);
+      let resolvedOnlineAddr = "";
+      if (!dest && looksLikeSearchableVenue(ev.title, ev.description)) {
+        try {
+          const online = await resolveVenueOnline([ev.title, ev.description].filter(Boolean).join(" "));
+          if (online?.addr) {
+            dest = { addr: online.addr, source: "web_lookup" };
+            resolvedOnlineAddr = online.addr;
+          }
+        } catch {}
+      }
 
       // יעד נעלם (נמחק מהכותרת/כתובת) – מנקים נסיעה אוטומטית ישנה
       if (!dest) {
@@ -569,7 +1119,8 @@
       }
 
       let plan;
-      try { plan = await computePlan(dk, ev, ev._id || rawId); } catch { continue; }
+      const evForPlan = resolvedOnlineAddr ? { ...ev, location: resolvedOnlineAddr } : ev;
+      try { plan = await computePlan(dk, evForPlan, ev._id || rawId); } catch { continue; }
       if (!plan.ok) {
         if (plan.reason === "needs_home") _needsHome = true;
         continue;
@@ -586,7 +1137,10 @@
         travelSig: sig,
         travelOrigin: plan.origin.label
       };
-      if (!getLocation(ev) && plan.dest.source === "text") patch.location = plan.dest.addr;
+      if (!getLocation(ev)) {
+        patch.location = plan.dest.addr;
+        if (resolvedOnlineAddr || plan.dest.source === "memory") patch.address = plan.dest.addr;
+      }
 
       // התראה אחת בלבד: ליציאה לנסיעת ההלוך (בלי התראה בתחילת האירוע ובלי התראת חזרה)
       if (plan.toMin > 0 && (!hasExplicitReminder(ev) || ev.travelReminderAuto)) {
@@ -663,6 +1217,8 @@
     getLocation,
     totalMinutes: (ev) => (Number(ev?.travelToMinutes) || 0) + (Number(ev?.travelFromMinutes) || 0),
     getWork, setWork, getHomeAddr, extractDestination, getTravelBlocks,
-    autoPlanDay, autoPlanRange, previewTravel, needsHome: () => _needsHome && !getHomeAddr()
+    autoPlanDay, autoPlanRange, previewTravel, needsHome: () => _needsHome && !getHomeAddr(),
+    rememberAddress, forgetAddress, getLearnedPlaces, lookupRememberedAddress,
+    resolveVenueOnline, resolvePlaceForEvent, looksLikeSearchableVenue, syncLearnedFromCloud
   };
 })();

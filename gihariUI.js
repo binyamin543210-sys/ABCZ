@@ -476,10 +476,16 @@ let listening = false;
     const tv = (t) => (t && (t.travel_to_minutes || t.travel_back_minutes))
       ? ` • 🚗 ${t.travel_to_minutes || 0} דק׳ מ${t.travel_from || "המוצא"}${t.depart_alert_at ? ` (התראת יציאה ${t.depart_alert_at})` : ""}`
       : "";
+    const addrBadge = (resObj) => resObj?.address
+      ? ` • 📍 ${resObj.address}${resObj.address_source === "memory" ? " (מהזיכרון)" : resObj.address_source === "web_lookup" ? " (אותר ברשת)" : ""}`
+      : "";
     const map = {
-      create_item: `➕ נוצר ביומן: ${r.title || ""} ${r.date && r.date !== "undated" ? r.date : "(ללא תאריך)"} ${r.start || ""}${tv(r.travel)}`,
+      create_item: `➕ נוצר ביומן: ${r.title || ""} ${r.date && r.date !== "undated" ? r.date : "(ללא תאריך)"} ${r.start || ""}${addrBadge(r)}${tv(r.travel)}`,
       update_item: `✏️ עודכן ביומן: ${r.title || ""} ${r.date || ""} ${r.start || ""}${tv(r.travel)}`,
       set_travel_places: `🏠 כתובות נסיעה עודכנו • עבודה: ${r.work || ""}`,
+      remember_place: r.deleted
+        ? `🗑 הוסר מקום מהזיכרון: ${r.deleted}`
+        : (r.place_name && r.address ? `🧠 נשמרה כתובת קבועה: "${r.place_name}" ⬅️ ${r.address}` : ""),
       plan_travel: `🚗 זמני נסיעה חושבו מחדש (${r.updated_events || 0} אירועים)`,
       set_done: `✔ ${r.done ? "סומן כבוצע" : "בוטל סימון בוצע"}: ${r.title || ""}`,
       delete_item: `🗑 נמחק מהיומן: ${r.deleted || ""}`,

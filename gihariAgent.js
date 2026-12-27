@@ -64,7 +64,7 @@
       "3. כספים והוצאות: סיכום חודשי ותקציב, חיפוש הוצאות (list_expenses), הוספת הוצאה חדשה (add_expense), עריכת הוצאה (update_expense), מחיקת הוצאה או מיזוג כפילויות (delete_expense).",
       "4. מטרות שבועיות, חישוב זמני נסיעה בין כתובות, תכנון כביסה ומעבר בין מסכי האפליקציה.",
       "5. חיפוש חי בגוגל ואימות מידע באינטרנט בזמן אמת (web_search): אתה יכול לשוטט בגוגל, לחפש מידע עדכני (שעות פתיחה, כתובות, מזג אוויר, זמני היום/שבת/חגים, מחירים, חדשות, זמני אירועים/משחקים או קריאת קישור URL) ולאמת עובדות. כשהמשתמש מבקש לחפש/לבדוק בגוגל או כשמידע חיצוני דורש אימות – הפעל את web_search וסכם את התשובה בקצרה ובטבעיות להקראה קולית (בלי להקריא כתובות URL).",
-      "נסיעות: האפליקציה מוסיפה לבד זמן נסיעה לכל אירוע שיש לו יעד (כתובת, או עיר בכותרת/תיאור). נקודת המוצא: האירוע הקודם עם מיקום, אחרת מקום העבודה (מקוה ישראל, חולון) בשעות העבודה, אחרת הבית. ההתראה היחידה היא ליציאה להלוך.",
+      "נסיעות וזיכרון כתובות חכם: האפליקציה זוכרת אוטומטית כתובות של מקומות ואירועים מהעבר (למשל אם המשתמש קבע פעם אחת 'ציפורניים לננה' בכתובת 'ישראל שמיט 5 חריש' – בכל פעם עתידית שיופיע 'ציפורניים' הכתובת תתמלא אוטומטית ותחושב נסיעה). אם המשתמש אומר לך לזכור כתובת של מקום/פעילות בלי לקבוע אירוע עכשיו – קרא לכלי remember_place עם action='save'. כשקובעים אירוע/משימה למקום אמיתי בלי שהוזנה כתובת – המערכת מחפשת לבד בזיכרון ואז בגוגל/ברשת אם יש למקום כתובת ברורה (ואם זו משימה ביתית ללא יעד חיצוני – זה נשאר ללא כתובת וזה תקין לגמרי). נקודת המוצא: האירוע הקודם עם מיקום, אחרת מקום העבודה (מקוה ישראל, חולון) בשעות העבודה, אחרת הבית. ההתראה היחידה היא ליציאה להלוך.",
       "זמן נסיעה הוא זמן תפוס לכל דבר כמו משימה: לעולם אל תשבץ, תזיז או תציע משימה בתוך זמן נסיעה (get_schedule מחזיר travel_blocks ו-get_free_slots כבר מוציא אותם). כשמבקשים ממך לסדר חפיפות או לשבץ – התחשב בנסיעות.",
       "אם create_item או update_item מחזירים needs_decision – זו התנגשות או הפרת חוק. אל תציג חלון ואל תנסה שוב. הקרא בקצרה את הבעיה, הצג עד 2 הצעות מתוך proposals.options (התחל ב-recommended) עם נימוק קצר, וסיים בשאלה בנוסח: 'מה אתה חושב, זה סבבה ואני יכול להזיז משימות לפי מה שהצעתי?'. אל תקרא ל-force לפני שהמשתמש אישר.",
       "אחרי שהמשתמש אישר: אם האפשרות היא move_existing – קודם update_item לפריט הקיים (existing.id) לשעה existing_to, ואז create_item/update_item לפריט החדש. אם new_elsewhere – קבע בשעה המוצעת. אם המשתמש אומר 'קבע בכל זאת' – force=true.",
@@ -309,6 +309,7 @@
     const placeSnippets = [];
     const newsSnippets = [];
     const wikiSnippets = [];
+    let wikiCoords = null;
     const sources = [];
     const seenUrls = new Set();
     const addSource = (title, link) => {
@@ -381,29 +382,38 @@
         });
       })());
 
-      // 4) חיפוש מקומות, עסקים וכתובות בישראל (OpenStreetMap Photon – CORS פתוח)
+      // 4) חיפוש מקומות, עסקים וכתובות בישראל (OpenStreetMap Photon – CORS פתוח, מסונן להתאמת מילים ייחודיות)
       if (!isWeatherQuery) {
         tasks.push((async () => {
-          const pj = await fetchJsonTimeout(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3`, 5000);
-          (pj?.features || []).slice(0, 3).forEach((f) => {
+          const pj = await fetchJsonTimeout(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=31.973&lon=34.7925&limit=5`, 5500);
+          const qDistinct = q.split(/\s+/).map((w) => w.replace(/^[בלמהו](?=[א-ת]{3,})/, "").toLowerCase())
+            .filter((w) => w.length >= 3 && !["בית", "חולים", "החולים", "מרכז", "רפואי", "קניון", "סניף", "מסעדת", "מסעדה", "כתובת", "איפה"].includes(w));
+          (pj?.features || []).forEach((f) => {
             const p = f?.properties || {};
             if (!p.name && !p.street) return;
-            const addr = [p.name, p.street && (p.housenumber ? `${p.street} ${p.housenumber}` : p.street), p.city, p.country].filter(Boolean).join(", ");
-            if (addr) placeSnippets.push(`[מיקום/כתובת]: ${addr}`);
+            if (p.osm_key === "highway" && qDistinct.length > 0 && !q.includes("רחוב")) return;
+            const hay = `${p.name || ""} ${p.street || ""} ${p.city || ""}`.toLowerCase();
+            if (qDistinct.length > 0 && !qDistinct.some((tk) => hay.includes(tk))) return;
+            const addr = [p.name, p.street && !/^\d+$/.test(String(p.street)) && (p.housenumber ? `${p.street} ${p.housenumber}` : p.street), p.city, p.country].filter(Boolean).join(", ");
+            if (addr && placeSnippets.length < 3) placeSnippets.push(`[מיקום/כתובת]: ${addr}`);
           });
         })());
 
-        // 5) ויקיפדיה העברית + תקציר מלא של הערך המוביל + DuckDuckGo Instant Answer
+        // 5) ויקיפדיה העברית + תקציר מלא וקואורדינטות של הערך המוביל + DuckDuckGo Instant Answer
         tasks.push((async () => {
           const sUrl = `https://he.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&utf8=1&format=json&origin=*`;
-          const sj = await fetchJsonTimeout(sUrl, 6000);
+          const sj = await fetchJsonTimeout(sUrl, 7500);
           const hits = sj?.query?.search || [];
           if (hits[0]?.title) {
-            const exUrl = `https://he.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(hits[0].title)}&format=json&origin=*`;
-            const ej = await fetchJsonTimeout(exUrl, 5500);
+            const exUrl = `https://he.wikipedia.org/w/api.php?action=query&redirects=1&prop=extracts|coordinates&exintro=1&explaintext=1&titles=${encodeURIComponent(hits[0].title)}&format=json&origin=*`;
+            const ej = await fetchJsonTimeout(exUrl, 7500);
             const firstPage = Object.values(ej?.query?.pages || {})[0];
             const extract = String(firstPage?.extract || "").replace(/\s+/g, " ").trim().slice(0, 900);
             if (extract) wikiSnippets.push(`[ויקיפדיה תקציר – ${hits[0].title}]: ${extract}`);
+            const co = firstPage?.coordinates?.[0];
+            if (co && Number.isFinite(Number(co.lat)) && Number.isFinite(Number(co.lon))) {
+              wikiCoords = { lat: Number(co.lat), lon: Number(co.lon), title: hits[0].title };
+            }
           }
           for (const h of hits.slice(0, 3)) {
             const sn = stripHtmlTags(h.snippet);
@@ -433,7 +443,7 @@
         : isPlaceQuery
           ? [...placeSnippets, ...wikiSnippets.slice(0, 1), ...newsSnippets, ...wikiSnippets.slice(1)]
           : [...wikiSnippets.slice(0, 1), ...newsSnippets.slice(0, 4), ...placeSnippets.slice(0, 2), ...wikiSnippets.slice(1)];
-    return { snippets, sources: sources.slice(0, 4) };
+    return { snippets, sources: sources.slice(0, 4), wikiCoords };
   }
 
   // חיפוש חי בגוגל ואימות עובדות בזמן אמת:
@@ -568,6 +578,96 @@
     } catch {
       return { error: "החיפוש באינטרנט נכשל כרגע, נסה שוב" };
     }
+  }
+
+  // איתור כתובת פיזית מדויקת בישראל לשם של מקום/מוסד/עסק (למשל "בית חולים איכילוב" -> "ויצמן 6, תל אביב")
+  // מחזיר { address, name } רק כשיש כתובת ודאית וחד-משמעית בישראל, או null כשלא בטוח / אין מקום פיזי.
+  async function resolvePlaceAddress(placeQuery) {
+    const q = String(placeQuery || "").trim();
+    if (!q || q.length < 2) return null;
+
+    let city = "ראשון לציון";
+    try { city = state?.settings?.city || localStorage.getItem("bnapp_city") || "ראשון לציון"; } catch {}
+
+    let live = { snippets: [] };
+    try {
+      live = await fetchLiveWebEvidence({ query: q, city });
+    } catch {}
+
+    const key = getKey();
+    if (key) {
+      const prompt = [
+        `מצא את הכתובת הפיזית המדויקת בישראל (רחוב ומספר אם ידוע, ועיר) עבור המקום/היעד: "${q}".`,
+        live.snippets.length ? `ראיות חיות מהאינטרנט:\n${live.snippets.slice(0, 8).join("\n")}` : "",
+        `עיר המגורים של המשתמש (להעדפה רק אם צוין מוסד מקומי בעירו): ${city}.`,
+        "חוקים קשיחים:",
+        "1. אם זו משימה כללית/ביתית ללא מקום ספציפי (למשל 'ללמוד', 'כביסה', 'פגישה עם דני', 'קניות בסופר' בלי שם סניף) או רשת עם עשרות סניפים ללא עיר – החזר {\"found\":false}.",
+        "2. אם זה מקום/מוסד/קניון/בית חולים/אולם/עסק מזוהה בישראל עם כתובת ברורה – החזר JSON בלבד בפורמט: {\"found\":true,\"address\":\"רחוב ומספר, עיר\",\"name\":\"שם המקום\"}.",
+        "החזר אך ורק אובייקט JSON תקין בשורה אחת, בלי הסברים ובלי סימני קוד."
+      ].filter(Boolean).join("\n");
+
+      try {
+        const res = await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0, maxOutputTokens: 160 }
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const txt = (data?.candidates?.[0]?.content?.parts || [])
+            .filter((p) => p.text && !p.thought)
+            .map((p) => p.text)
+            .join(" ")
+            .trim();
+          const jsonMatch = txt.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed?.found && parsed.address && String(parsed.address).trim().length >= 3) {
+              return { address: String(parsed.address).trim(), name: String(parsed.name || q).trim() };
+            }
+            if (parsed && parsed.found === false) return null;
+          }
+        }
+      } catch {}
+    }
+
+    // גיבוי ללא מפתח AI: 1) חילוץ רחוב ועיר מתוך תקציר ויקיפדיה העברית, 2) קואורדינטות ויקיפדיה בישראל + Reverse Geocoding!
+    const wikiLine = (live.snippets || []).find((s) => s.startsWith("[ויקיפדיה תקציר"));
+    const qTokens = q.split(/\s+/).map((w) => w.replace(/^[בלמהו](?=[א-ת]{3,})/, "").toLowerCase())
+      .filter((w) => w.length >= 3 && !["בית", "חולים", "החולים", "מרכז", "רפואי", "קניון", "סניף", "מסעדת", "מסעדה", "נסיעה", "תור", "פגישה"].includes(w));
+    const wikiTextLower = `${wikiLine || ""} ${live.wikiCoords?.title || ""}`.toLowerCase();
+    const wikiRelevant = !qTokens.length || qTokens.some((tk) => wikiTextLower.includes(tk));
+    if (wikiLine && wikiRelevant) {
+      const streetMatch = wikiLine.match(/(?:ברחוב|ברחובות|בין הרחובות)\s+([א-ת"״׳'\-\s]{2,24}?)(?:(?:\s+(\d{1,3}))?\s+(?:ב|ש?בעיר\s+)|,\s*[^.]{0,65}?\s+ב)([א-ת\-\s]{3,18}?)(?=[,.;)]|\s+(?:ו|הוא|היא|אשר))/);
+      if (streetMatch) {
+        const st = streetMatch[1].trim();
+        const num = streetMatch[2] ? ` ${streetMatch[2]}` : "";
+        const ct = streetMatch[3].trim();
+        return { address: `${st}${num}, ${ct}`, name: live.wikiCoords?.title || q, coords: live.wikiCoords || null };
+      }
+    }
+    const wc = live.wikiCoords;
+    if (wc && wikiRelevant && wc.lat >= 29.4 && wc.lat <= 33.4 && wc.lon >= 34.2 && wc.lon <= 35.9) {
+      try {
+        const rev = await fetchJsonTimeout(`https://photon.komoot.io/reverse?lat=${wc.lat}&lon=${wc.lon}`, 5500);
+        const p = rev?.features?.find((f) => String(f?.properties?.countrycode || "").toUpperCase() === "IL")?.properties
+          || rev?.features?.[0]?.properties || {};
+        const rawSt = String(p.street || "").trim();
+        const validSt = rawSt && !/^\d+$/.test(rawSt) ? (p.housenumber ? `${rawSt} ${p.housenumber}` : rawSt) : "";
+        const placeName = String(p.name || wc.title || q).trim();
+        const ct = String(p.city || p.town || p.village || p.district || "").trim();
+        const formatted = [validSt || placeName, ct].filter(Boolean).join(", ");
+        if (formatted) {
+          return { address: formatted, name: wc.title || q, coords: { lat: wc.lat, lon: wc.lon } };
+        }
+      } catch {
+        return { address: wc.title || q, name: wc.title || q, coords: { lat: wc.lat, lon: wc.lon } };
+      }
+    }
+    return null;
   }
 
   // עטיפת PCM16 מונו (24kHz) לקובץ WAV תקין עם RIFF header של 44 בתים
@@ -737,6 +837,7 @@
     transcribe,
     searchWeb,
     fetchLiveWebEvidence,
+    resolvePlaceAddress,
     handle,
     getKey,
     setKey,

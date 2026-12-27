@@ -346,15 +346,31 @@
     const dk = isUndated ? "undated" : dkOf(d);
     const kind = isUndated || type === "task" ? "task" : "event";
     const dur = Math.max(5, Math.min(720, Number(duration_minutes) || (kind === "task" ? 30 : 60)));
+    const effOwner = userOf(owner);
+
+    // 🧠📍 זיכרון כתובות וחיפוש אוטומטי בגוגל/רשת כשלא הוזנה כתובת
+    let effAddr = String(address || "").trim();
+    let addrSource = effAddr ? "explicit" : "";
+    if (effAddr) {
+      try { window.BNTravel?.rememberAddress?.(title, effAddr, effOwner); } catch {}
+    } else {
+      try {
+        const foundPlace = await window.BNTravel?.resolvePlaceForEvent?.({ title, owner: effOwner, allowOnline: true });
+        if (foundPlace?.addr) {
+          effAddr = foundPlace.addr;
+          addrSource = foundPlace.source || "auto";
+        }
+      } catch {}
+    }
 
     // 🚗 בדיקת התנגשות (גם מול זמני נסיעה) – שמירה רק באישור מפורש של המשתמש
     if (start_time && !isUndated && !force) {
       const st = pad(start_time);
       const chk = await findScheduleConflicts(dk, {
-        title, address, startTime: st, endTime: fromMin(toMin(st) + dur), duration: dur, owner: userOf(owner)
+        title, address: effAddr, startTime: st, endTime: fromMin(toMin(st) + dur), duration: dur, owner: effOwner
       }, null);
       if (chk.conflicts.length) {
-        if (window.GihariRules) return conflictDecision(dk, { title, address, startTime: st, duration: dur, owner: userOf(owner), urgency }, chk, null, "create");
+        if (window.GihariRules) return conflictDecision(dk, { title, address: effAddr, startTime: st, duration: dur, owner: effOwner, urgency }, chk, null, "create");
         const okGo = await confirmConflict(title, st, chk.conflicts);
         if (!okGo) return { cancelled: true, reason: "conflict", conflicts: chk.conflicts.map((c) => c.text), suggestion: nextFreeSlotFor(dk, dur), message: "המשתמש בחר לא לקבוע בגלל ההתנגשות" };
       }
@@ -365,8 +381,8 @@
     const now = Date.now();
     const urg = ["today", "week", "month", "none"].includes(urgency) ? urgency : "none";
     const obj = {
-      type: kind, owner: userOf(owner), title, description: "", dateKey: dk,
-      address: address || "", urgency: urg, recurring: "none",
+      type: kind, owner: effOwner, title, description: "", dateKey: dk,
+      address: effAddr, location: effAddr, urgency: urg, recurring: "none",
       duration: dur, _id: id, createdAt: now, updatedAt: now
     };
     if (start_time && !isUndated) {
@@ -388,6 +404,10 @@
       const travel = obj.startTime ? await travelSummaryFor(dk, id) : null;
       refreshUi(dk);
       const res = { ok: true, id, date: dk, start: obj.startTime || null, title, type: kind };
+      if (effAddr) {
+        res.address = effAddr;
+        if (addrSource && addrSource !== "explicit") res.address_source = addrSource;
+      }
       if (travel) res.travel = travel;
       return res;
     } catch { return { error: "השמירה נכשלה" }; }
@@ -401,7 +421,21 @@
     const next = { ...ev, updatedAt: Date.now() };
     if (title) next.title = String(title).trim();
     if (owner) next.owner = userOf(owner);
-    if (address != null) next.address = address;
+    if (address != null) {
+      next.address = String(address).trim();
+      next.location = next.address;
+      if (next.address && next.title) {
+        try { window.BNTravel?.rememberAddress?.(next.title, next.address, next.owner); } catch {}
+      }
+    } else if (!String(next.address || next.location || "").trim() && next.title) {
+      try {
+        const foundPlace = await window.BNTravel?.resolvePlaceForEvent?.({ title: next.title, description: next.description || "", owner: next.owner, allowOnline: true });
+        if (foundPlace?.addr) {
+          next.address = foundPlace.addr;
+          next.location = foundPlace.addr;
+        }
+      } catch {}
+    }
     if (urgency && ["today", "week", "month", "none"].includes(urgency)) next.urgency = urgency;
     if (duration_minutes) next.duration = Math.max(5, Number(duration_minutes));
     if (start_time) {
@@ -1138,6 +1172,8 @@
       parameters: { type: "OBJECT", properties: { action: { type: S }, from_address: { type: S }, to_address: { type: S }, screen: { type: S } }, required: ["action"] } },
     { name: "set_travel_places", description: "הגדרת כתובת הבית וכתובת העבודה לחישוב נסיעות אוטומטי (ברירת מחדל לעבודה: מקוה ישראל, חולון). לאחר ההגדרה כל הנסיעות מחושבות מחדש.",
       parameters: { type: "OBJECT", properties: { home_address: { type: S }, work_address: { type: S } } } },
+    { name: "remember_place", description: "שמירה, שליפה, חיפוש או מחיקה של כתובת קבועה לשם של אירוע/מקום/פעילות (למשל: place_name='ציפורניים לננה', address='ישראל שמיט 5 חריש'). בפעמים הבאות שייקבע אירוע/משימה בשם דומה ('ציפורניים') הכתובת והנסיעה יתווספו אוטומטית! action: 'save' | 'list' | 'delete' | 'lookup'.",
+      parameters: { type: "OBJECT", properties: { action: { type: S, description: "save / list / delete / lookup" }, place_name: { type: S, description: "שם המקום או הפעילות (למשל 'ציפורניים לננה', 'מספרה', 'הורים')" }, address: { type: S, description: "הכתובת בישראל (רחוב ומספר, עיר)" }, owner: { type: S } }, required: ["action"] } },
     { name: "plan_travel", description: "חישוב מחדש של זמני נסיעה אוטומטיים לאירועים עם יעד בטווח ימים קרוב (נקודת מוצא: אירוע קודם / עבודה / בית). התראה תופעל רק ליציאה להלוך.",
       parameters: { type: "OBJECT", properties: { days: { type: N } } } },
     { name: "check_problems", description: "בדיקת בעיות ביומן ובכספים: חפיפות (כולל התנגשות עם זמני נסיעה), משימות באיחור, עומס יתר, וחריגות תקציב.",
@@ -1213,7 +1249,44 @@
     return await window.GihariAgent.searchWeb({ query, url });
   }
 
+  async function rememberPlaceTool({ action, place_name, address, owner }) {
+    const tr = window.BNTravel;
+    if (!tr) return { error: "מודול הנסיעות לא זמין" };
+    const act = String(action || "list").toLowerCase();
+    if (act === "list") {
+      const places = (tr.getLearnedPlaces?.() || []).map((p) => ({ name: p.label, address: p.addr, aliases: p.aliases, owner: p.owner }));
+      return { count: places.length, places };
+    }
+    if (act === "delete") {
+      const removed = tr.forgetAddress?.(place_name || address || "");
+      if (!removed) return { error: "לא נמצא מקום שמור בשם הזה" };
+      return { ok: true, deleted: removed.label, address: removed.addr };
+    }
+    if (act === "lookup") {
+      const q = String(place_name || "").trim();
+      if (!q) return { error: "חסר שם מקום לחיפוש" };
+      const found = await tr.resolvePlaceForEvent?.({ title: q, owner: owner ? userOf(owner) : null, allowOnline: true });
+      return found ? { ok: true, place_name: q, address: found.addr, source: found.source } : { ok: false, message: "לא נמצאה כתובת שמורה או ציבורית למקום הזה" };
+    }
+    if (act === "save") {
+      const name = String(place_name || "").trim();
+      let addr = String(address || "").trim();
+      if (!name) return { error: "חסר שם המקום/הפעילות" };
+      if (!addr) {
+        const online = await tr.resolveVenueOnline?.(name, { force: true });
+        if (online?.addr) addr = online.addr;
+      }
+      if (!addr) return { error: "חסרה כתובת לשמירה" };
+      const saved = tr.rememberAddress?.(name, addr, owner ? userOf(owner) : null);
+      try { tr.savePlace?.(name, addr); } catch {}
+      const replanned = await tr.autoPlanRange?.(14);
+      return { ok: true, place_name: saved?.label || name, address: addr, aliases: saved?.aliases || [name], updated_events: replanned?.changed || 0 };
+    }
+    return { error: "פעולה לא מוכרת (save / list / delete / lookup)" };
+  }
+
   const handlers = {
+    remember_place: rememberPlaceTool,
     web_search: webSearchTool,
     suggest_slots: suggestSlotsTool,
     manage_gihari_rules: manageGihariRules,

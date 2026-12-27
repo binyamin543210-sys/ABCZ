@@ -498,7 +498,39 @@ const ISRAEL_CITIES_COORDS = {
   "שוהם": { lat: 31.9986, lon: 34.9456 },
   "מבשרת ציון": { lat: 31.8017, lon: 35.1566 },
   "גדרה": { lat: 31.8146, lon: 34.7798 },
-  "גן יבנה": { lat: 31.7873, lon: 34.7063 }
+  "גן יבנה": { lat: 31.7873, lon: 34.7063 },
+  "חריש": { lat: 32.4589, lon: 35.0442 },
+  "יהוד": { lat: 32.0332, lon: 34.8881 },
+  "יהוד מונוסון": { lat: 32.0332, lon: 34.8881 },
+  "קריית מלאכי": { lat: 31.7314, lon: 34.7444 },
+  "קרית מלאכי": { lat: 31.7314, lon: 34.7444 },
+  "בנימינה": { lat: 32.5213, lon: 34.9482 },
+  "פרדס חנה כרכור": { lat: 32.4718, lon: 34.9706 },
+  "כרכור": { lat: 32.4718, lon: 34.9706 },
+  "מזכרת בתיה": { lat: 31.8535, lon: 34.8461 },
+  "גני תקווה": { lat: 32.0601, lon: 34.8726 },
+  "אזור": { lat: 32.0247, lon: 34.8054 },
+  "סביון": { lat: 32.0489, lon: 34.8768 },
+  "תל מונד": { lat: 32.2504, lon: 34.9182 },
+  "אבן יהודה": { lat: 32.2709, lon: 34.8887 },
+  "כפר יונה": { lat: 32.3170, lon: 34.9355 },
+  "כוכב יאיר": { lat: 32.2266, lon: 34.9781 },
+  "עתלית": { lat: 32.6873, lon: 34.9383 },
+  "נשר": { lat: 32.7706, lon: 35.0394 },
+  "טירת כרמל": { lat: 32.7602, lon: 34.9718 },
+  "נוף הגליל": { lat: 32.7076, lon: 35.3237 },
+  "מודיעין עילית": { lat: 31.9333, lon: 35.0419 },
+  "ביתר עילית": { lat: 31.6980, lon: 35.1157 },
+  "גבעת זאב": { lat: 31.8608, lon: 35.1683 },
+  "קריית עקרון": { lat: 31.8601, lon: 34.8224 },
+  "בית דגן": { lat: 32.0022, lon: 34.8295 },
+  "מקוה ישראל": { lat: 32.0275, lon: 34.7822 },
+  "מקווה ישראל": { lat: 32.0275, lon: 34.7822 },
+  "קיסריה": { lat: 32.5189, lon: 34.9045 },
+  "אור עקיבא": { lat: 32.5065, lon: 34.9200 },
+  "נתב\"ג": { lat: 32.0055, lon: 34.8854 },
+  "נתבג": { lat: 32.0055, lon: 34.8854 },
+  "נמל התעופה בן גוריון": { lat: 32.0055, lon: 34.8854 }
 };
 
 // --- Open-Meteo helpers (מזג אוויר בלי API KEY) ---
@@ -4721,6 +4753,10 @@ async function handleEditFormSubmit(ev) {
       eventObj.travelFromMinutes = tf.travelFromMinutes;
       eventObj.isRoundTrip = tf.isRoundTrip;
     }
+    const savedAddr = String(eventObj.address || eventObj.location || "").trim();
+    if (eventObj.title && savedAddr) {
+      window.BNTravel?.rememberAddress?.(eventObj.title, savedAddr, eventObj.owner);
+    }
   } catch (e) { console.warn("travel fields failed", e); }
   if (cancelPrevTravelId && eventObj.dateKey && eventObj.dateKey !== "undated") {
     // ביטול "חזור" באירוע הקודם כדי לא לספור פעמיים
@@ -5737,6 +5773,10 @@ function initFirebaseListeners() {
     }
     state.settings.gihariRules = (settings.gihariRules && typeof settings.gihariRules === "object") ? settings.gihariRules : {};
     try { localStorage.setItem("bnapp_gihari_rules", JSON.stringify(state.settings.gihariRules)); } catch {}
+    if (settings.learnedPlaces && typeof settings.learnedPlaces === "object") {
+      state.settings.learnedPlaces = settings.learnedPlaces;
+      try { window.BNTravel?.syncLearnedFromCloud?.(settings.learnedPlaces); } catch {}
+    }
     if (settings.routineManual && typeof settings.routineManual === "object") {
       state.settings.routineManual = settings.routineManual;
       try { localStorage.setItem("bnapp_routine_manual", JSON.stringify(settings.routineManual)); } catch {}
