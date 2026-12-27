@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V4.26</title>
+  <title>BNAPP V4.27</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -43,7 +43,7 @@
   <script defer src="gihariRules.js?v=v423"></script>
   <script defer src="gihariTools.js?v=v426"></script>
   <script defer src="gihariAgent.js?v=v426"></script>
-  <script defer src="gihariUI.js?v=v426"></script>
+  <script defer src="gihariUI.js?v=v427"></script>
 </head>
 
 <body>
@@ -329,14 +329,14 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.26)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.27)</span>
             </div>
             <div class="widget-showcase-sub">
-              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.26:</strong> זיכרון כתובות חכם (לומד אוטומטית כתובות מאירועים כמו "ציפורניים" ⬅️ "ישראל שמיט 5 חריש" לפעמים הבאות) + איתור כתובת אוטומטי בגוגל/ברשת וחישוב נסיעה כשלא הוזנה כתובת!
+              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.27 + APK v4.0.2:</strong> קיצור ישיר "ג'יחרי" למסך הבית (מדליק מסך ומתחיל האזנה מיד — מושלם ל-"היי ביקסבי/גוגל, ג'יחרי" או לחיצה כפולה על כפתור הצד ב-0% סוללה!).
             </div>
             <div class="notif-grid" style="margin-top:6px; grid-template-columns: 1fr;">
               <button type="button" id="btnSettingsForceUpdate" class="primary-pill full-width">🔄 עדכן עכשיו לגרסה החדשה (סנכרון מיידי)</button>
-              <a id="btnSettingsDownloadApk" href="https://raw.githubusercontent.com/binyamin543210-sys/ABCZ/main/BNAPP.apk?v=4.0.1" target="_blank" rel="noopener" class="ghost-pill full-width widget-apk-link" style="text-align:center;">📥 הורד עדכון אפליקציית אנדרואיד v4.0.1 (BNAPP.apk)</a>
+              <a id="btnSettingsDownloadApk" href="https://raw.githubusercontent.com/binyamin543210-sys/ABCZ/main/BNAPP.apk?v=4.0.2" target="_blank" rel="noopener" class="ghost-pill full-width widget-apk-link" style="text-align:center;">📥 הורד עדכון אפליקציית אנדרואיד v4.0.2 (BNAPP.apk)</a>
             </div>
           </div>
 
@@ -350,6 +350,12 @@
             <span class="setting-icon">✨</span>
             <span class="setting-label">ג'יחרי (עוזר חכם)</span>
             <button type="button" id="btnGihari" class="primary-pill small">פתח ג'יחרי</button>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-icon">🎙️</span>
+            <span class="setting-label">קיצור "ג'יחרי" למסך הבית (האזנה מיידית)</span>
+            <button type="button" id="btnPinGihariShortcut" class="ghost-pill small">📲 הצמד קיצור</button>
           </div>
 
           <details id="settingsGihariAiCard" class="setting-row gihari-settings-ai-box">

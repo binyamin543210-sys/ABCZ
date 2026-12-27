@@ -1298,6 +1298,48 @@ let listening = false;
     } catch {}
   }
 
+  function openAndListen() {
+    try { unlockAudio(); } catch {}
+    try { if (typeof openGihariModal === "function") openGihariModal(); } catch {}
+    setTimeout(() => {
+      try { if (!listening) listen(); } catch {}
+    }, 350);
+  }
+
+  function initGihariShortcutBtn() {
+    const btn = $("btnPinGihariShortcut");
+    if (!btn || btn._boundShortcut) return;
+    btn._boundShortcut = true;
+    btn.addEventListener("click", () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.requestPinGihariShortcut === "function") {
+          const ok = window.AndroidBridge.requestPinGihariShortcut();
+          if (ok) return;
+        }
+      } catch {}
+      try {
+        if (typeof showToast === "function") {
+          showToast("להצמדת קיצור \"ג'יחרי\" במסך הבית, התקן את BNAPP.apk v4.0.2 (או לחץ לחיצה ארוכה על אייקון האפליקציה)", 4500);
+        } else {
+          alert("להצמדת קיצור \"ג'יחרי\" במסך הבית, התקן את עדכון BNAPP.apk v4.0.2 שבראש מסך ההגדרות (ואז לחץ שוב כאן).");
+        }
+      } catch {}
+    });
+  }
+
+  function checkAutoLaunchGihari() {
+    try {
+      const params = new URLSearchParams(window.location.search || "");
+      if (params.get("action") === "gihari") {
+        params.delete("action");
+        const cleanQs = params.toString();
+        const nextUrl = window.location.pathname + (cleanQs ? `?${cleanQs}` : "") + (window.location.hash || "");
+        try { window.history.replaceState({}, "", nextUrl); } catch {}
+        setTimeout(openAndListen, 600);
+      }
+    } catch {}
+  }
+
   function init() {
     if ("speechSynthesis" in window) { try { window.speechSynthesis.getVoices(); } catch {} }
     wrapExisting();
@@ -1305,17 +1347,21 @@ let listening = false;
     initShauliSettingsBox();
     initPersonaSettingsBox();
     initTravelPlacesBox();
+    initGihariShortcutBtn();
     buildFab();
+    checkAutoLaunchGihari();
     setTimeout(scanProblems, 4000);
     setInterval(scanProblems, 5 * 60 * 1000);
   }
 
   window.bnappConfirm = showCustomConfirm;
+  window.openGihariFromShortcut = openAndListen;
   window.GihariUI = {
     confirm: showCustomConfirm,
     submit,
     speak,
     stopSpeaking,
+    openAndListen,
     openAiSettings: openAiSettingsInApp,
     refreshPersonaUI: updatePersonaSettingsStatus
   };

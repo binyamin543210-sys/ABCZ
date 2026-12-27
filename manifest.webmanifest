@@ -19,5 +19,20 @@
       "sizes": "512x512",
       "type": "image/png"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "ג'יחרי",
+      "short_name": "ג'יחרי",
+      "description": "פתיחה מהירה של ג'יחרי במצב האזנה",
+      "url": "./?action=gihari",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

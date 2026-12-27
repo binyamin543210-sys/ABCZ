@@ -2,6 +2,7 @@ package com.bnapp.calendar;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
@@ -9,7 +10,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -25,6 +35,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import java.util.Collections;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -133,9 +144,17 @@ public class MainActivity extends Activity {
             }
         });
 
+        registerGihariDynamicShortcut();
+
+        boolean openGihari = isGihariLaunchIntent(getIntent());
         boolean openAddTask = getIntent() != null && getIntent().getBooleanExtra("open_add_task", false);
+        if (openGihari) {
+            wakeScreenForVoice();
+        }
         long ts = System.currentTimeMillis();
-        if (openAddTask) {
+        if (openGihari) {
+            webView.loadUrl("https://binyamin543210-sys.github.io/ABCZ/?native=1&action=gihari&t=" + ts);
+        } else if (openAddTask) {
             webView.loadUrl("https://binyamin543210-sys.github.io/ABCZ/?native=1&action=add_task&t=" + ts);
         } else {
             webView.loadUrl("https://binyamin543210-sys.github.io/ABCZ/?native=1&t=" + ts);
@@ -149,11 +168,104 @@ public class MainActivity extends Activity {
         if (intent != null && intent.getBooleanExtra("from_alarm_notification", false)) {
             AlarmService.stopService(this);
         }
+        if (isGihariLaunchIntent(intent) && webView != null) {
+            wakeScreenForVoice();
+            webView.evaluateJavascript(
+                "if (window.GihariUI && window.GihariUI.openAndListen) { window.GihariUI.openAndListen(); } else { window.location.href = 'https://binyamin543210-sys.github.io/ABCZ/?native=1&action=gihari&t=' + Date.now(); }",
+                null
+            );
+            return;
+        }
         if (intent != null && intent.getBooleanExtra("open_add_task", false) && webView != null) {
             webView.evaluateJavascript(
                 "if (window.openQuickAddFromWidget) { window.openQuickAddFromWidget(); } else { window.location.href = 'https://binyamin543210-sys.github.io/ABCZ/?native=1&action=add_task'; }",
                 null
             );
+        }
+    }
+
+    private static boolean isGihariLaunchIntent(Intent intent) {
+        if (intent == null) return false;
+        if (intent.getBooleanExtra("open_gihari", false)) return true;
+        if ("com.bnapp.calendar.ACTION_GIHARI".equals(intent.getAction())) return true;
+        Uri data = intent.getData();
+        return data != null && "gihari".equalsIgnoreCase(data.getQueryParameter("action"));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wakeScreenForVoice() {
+        try {
+            if (Build.VERSION.SDK_INT >= 27) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 26) {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) {
+                    km.requestDismissKeyguard(this, null);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static Icon buildGihariShortcutIcon() {
+        int size = 192;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setShader(new LinearGradient(0, 0, size, size, Color.parseColor("#6366f1"), Color.parseColor("#0284c7"), Shader.TileMode.CLAMP));
+        c.drawCircle(size / 2f, size / 2f, size / 2f, bg);
+
+        Paint fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fg.setColor(Color.WHITE);
+        fg.setStyle(Paint.Style.FILL);
+        c.drawRoundRect(new RectF(76f, 44f, 116f, 108f), 20f, 20f, fg);
+
+        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stroke.setColor(Color.WHITE);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(10f);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        c.drawArc(new RectF(58f, 62f, 134f, 126f), 0f, 180f, false, stroke);
+        c.drawLine(96f, 126f, 96f, 148f, stroke);
+        c.drawLine(74f, 148f, 118f, 148f, stroke);
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            return Icon.createWithAdaptiveBitmap(bmp);
+        }
+        return Icon.createWithBitmap(bmp);
+    }
+
+    private static ShortcutInfo buildGihariShortcutInfo(Context ctx) {
+        Intent launch = new Intent(ctx, MainActivity.class);
+        launch.setAction(Intent.ACTION_VIEW);
+        launch.setData(Uri.parse("https://binyamin543210-sys.github.io/ABCZ/?native=1&action=gihari"));
+        launch.putExtra("open_gihari", true);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return new ShortcutInfo.Builder(ctx, "gihari_voice")
+            .setShortLabel("ג'יחרי")
+            .setLongLabel("דבר עם ג'יחרי")
+            .setIcon(buildGihariShortcutIcon())
+            .setIntent(launch)
+            .build();
+    }
+
+    private void registerGihariDynamicShortcut() {
+        try {
+            if (Build.VERSION.SDK_INT >= 25) {
+                ShortcutManager sm = getSystemService(ShortcutManager.class);
+                if (sm != null) {
+                    sm.setDynamicShortcuts(Collections.singletonList(buildGihariShortcutInfo(this)));
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -208,12 +320,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public int getNativeVersionCode() {
-            return 42;
+            return 43;
         }
 
         @JavascriptInterface
         public String getNativeVersionName() {
-            return "4.0.1";
+            return "4.0.2";
         }
 
         @JavascriptInterface
@@ -378,6 +490,24 @@ public class MainActivity extends Activity {
                         boolean ok = mgr.requestPinAppWidget(cn, null, null);
                         if (ok) {
                             Toast.makeText(context, "בחר 'הוסף' כדי להצמיד את הווידג'ט למסך הבית ✨", Toast.LENGTH_LONG).show();
+                        }
+                        return ok;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public boolean requestPinGihariShortcut() {
+            try {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    ShortcutManager sm = context.getSystemService(ShortcutManager.class);
+                    if (sm != null && sm.isRequestPinShortcutSupported()) {
+                        boolean ok = sm.requestPinShortcut(buildGihariShortcutInfo(context), null);
+                        if (ok) {
+                            Toast.makeText(context, "בחר 'הוסף' כדי להצמיד את קיצור \"ג'יחרי\" למסך הבית 🎙️", Toast.LENGTH_LONG).show();
                         }
                         return ok;
                     }
