@@ -10,10 +10,8 @@
 (function () {
   "use strict";
 
-  const BASE_URL = "https://desktop-k05qst8.taild405f3.ts.net:8443";
-  const SPEECH_URL = `${BASE_URL}/v1/audio/speech`;
-  const HEALTH_URL = `${BASE_URL}/health`;
-
+  const DEFAULT_BASE_URL = "https://desktop-k05qst8.taild405f3.ts.net:8443";
+  const LS_URL = "bnapp_shauli_base_url";
   const LS_TOKEN = "bnapp_shauli_token_local";
   const LS_PERSIST = "bnapp_shauli_token_persist";
   const LS_ENABLED = "bnapp_shauli_enabled";
@@ -22,10 +20,46 @@
 
   let memToken = "";
   let retryAfterUntil = 0;
+  let offlineCooldownUntil = 0;
+  let lastHealthyAt = 0;
+  let lastHealthState = "unknown"; // "unknown" | "online" | "offline"
   let activeAudio = null;
   let activeObjectUrl = null;
   let activeAbortCtrl = null;
   let playSeq = 0;
+
+  function normalizeBaseUrl(raw) {
+    const clean = String(raw || "").trim().replace(/\/+$/, "");
+    if (!clean) return DEFAULT_BASE_URL;
+    if (!/^https?:\/\//i.test(clean)) return `https://${clean}`;
+    return clean;
+  }
+
+  function getBaseUrl() {
+    try {
+      const saved = String(localStorage.getItem(LS_URL) || "").trim();
+      if (saved) return normalizeBaseUrl(saved);
+    } catch {}
+    return DEFAULT_BASE_URL;
+  }
+
+  function setBaseUrl(rawUrl) {
+    const raw = String(rawUrl || "").trim();
+    offlineCooldownUntil = 0;
+    lastHealthyAt = 0;
+    lastHealthState = "unknown";
+    try {
+      if (!raw || normalizeBaseUrl(raw) === DEFAULT_BASE_URL) {
+        localStorage.removeItem(LS_URL);
+      } else {
+        localStorage.setItem(LS_URL, normalizeBaseUrl(raw));
+      }
+    } catch {}
+    return getBaseUrl();
+  }
+
+  const getSpeechUrl = () => `${getBaseUrl()}/v1/audio/speech`;
+  const getHealthUrl = () => `${getBaseUrl()}/health`;
 
   function isPersistEnabled() {
     try {
@@ -263,11 +297,12 @@
     return msg || code || `שגיאת שרת (HTTP ${status})`;
   }
 
-  async function checkHealth() {
+  async function checkHealth(timeoutMs = 3500) {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const healthUrl = getHealthUrl();
     try {
-      const res = await fetch(HEALTH_URL, {
+      const res = await fetch(healthUrl, {
         method: "GET",
         credentials: "omit",
         redirect: "error",
@@ -275,27 +310,43 @@
         signal: ctrl ? ctrl.signal : undefined
       });
       if (!res.ok) {
-        return { ok: false, status: res.status, message: `השרת החזיר HTTP ${res.status}` };
+        lastHealthState = "offline";
+        return { ok: false, status: res.status, url: getBaseUrl(), message: `שרת שאולי החזיר HTTP ${res.status}` };
       }
-      return { ok: true, status: res.status, message: "שרת שאולי זמין ומחובר ✅" };
+      lastHealthyAt = Date.now();
+      offlineCooldownUntil = 0;
+      lastHealthState = "online";
+      return { ok: true, status: res.status, url: getBaseUrl(), message: "שרת שאולי זמין ומחובר ✅" };
     } catch (e) {
+      lastHealthState = "offline";
       const isTimeout = e && e.name === "AbortError";
       return {
         ok: false,
         status: 0,
-        message: isTimeout ? "תם הזמן הקצוב לבדיקת /health" : "לא ניתן להגיע לשרת שאולי (בדוק אינטרנט/CORS)"
+        url: getBaseUrl(),
+        message: isTimeout
+          ? `שרת שאולי (${getBaseUrl()}) לא הגיב תוך ${(timeoutMs / 1000).toFixed(1)} שנ׳ – בדוק שהמחשב דולק ו-Tailscale Funnel פועל`
+          : `שרת שאולי (${getBaseUrl()}) כבוי או לא נגיש כרגע – הפעל את שרת שאולי במחשב`
       };
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
 
-  async function fetchAudioBlob(rawText, { signal = null, timeoutMs = 45000, format = "mp3" } = {}) {
+  async function fetchAudioBlob(rawText, { signal = null, timeoutMs = 15000, format = "mp3", skipFastProbe = false } = {}) {
     const token = getToken();
     if (!token) {
       const err = new Error("missing_token");
       err.code = "missing_token";
       err.userMessage = "חסר טוקן גישה לשאולי – הזן אותו בהגדרות";
+      throw err;
+    }
+
+    // Circuit-breaker: אם השרת נמצא כבוי ב-25 השניות האחרונות – לא תוקעים את ג'יחרי בהמתנה לשרת כבוי!
+    if (!skipFastProbe && offlineCooldownUntil && Date.now() < offlineCooldownUntil) {
+      const err = new Error("server_offline_cooldown");
+      err.code = "server_offline";
+      err.userMessage = `שרת שאולי (${getBaseUrl()}) כבוי כרגע – מופעל קול גברי חלופי`;
       throw err;
     }
 
@@ -305,6 +356,18 @@
       err.status = 429;
       err.userMessage = `ממתין ${waitSec} שניות עקב מגבלת קצב (429)`;
       throw err;
+    }
+
+    // בדיקת זמינות מהירה (2.6 שנ׳) אם השרת לא אומת ב-90 השניות האחרונות – מונע תקיעה של 30-45 שניות כשהמחשב של שאולי כבוי
+    if (!skipFastProbe && (!lastHealthyAt || Date.now() - lastHealthyAt > 90000)) {
+      const h = await checkHealth(2600);
+      if (!h.ok) {
+        offlineCooldownUntil = Date.now() + 25000;
+        const err = new Error("server_offline");
+        err.code = "server_offline";
+        err.userMessage = h.message;
+        throw err;
+      }
     }
 
     const input = prepareShauliText(rawText);
@@ -327,7 +390,7 @@
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
 
     try {
-      const response = await fetch(SPEECH_URL, {
+      const response = await fetch(getSpeechUrl(), {
         method: "POST",
         credentials: "omit",
         redirect: "error",
@@ -348,6 +411,9 @@
         if (response.status === 429) {
           const ra = Number(response.headers.get("Retry-After") || 10);
           retryAfterUntil = Date.now() + (Number.isFinite(ra) && ra > 0 ? ra : 10) * 1000;
+        } else if (response.status >= 502) {
+          lastHealthState = "offline";
+          offlineCooldownUntil = Date.now() + 25000;
         }
         const data = await response.json().catch(() => null);
         const code = data?.error?.code || "";
@@ -368,8 +434,17 @@
         err.userMessage = "התקבל קובץ שמע לא תקין משרת שאולי";
         throw err;
       }
+      lastHealthyAt = Date.now();
+      lastHealthState = "online";
+      offlineCooldownUntil = 0;
       if (mime.startsWith("audio/")) return rawBlob;
       return new Blob([rawBlob], { type: format === "wav" ? "audio/wav" : "audio/mpeg" });
+    } catch (e) {
+      if (e && e.name !== "AbortError" && !e.status) {
+        lastHealthState = "offline";
+        offlineCooldownUntil = Date.now() + 25000;
+      }
+      throw e;
     } finally {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onExtAbort);
@@ -474,9 +549,14 @@
   }
 
   window.ShauliTts = {
-    BASE_URL,
-    SPEECH_URL,
-    HEALTH_URL,
+    DEFAULT_BASE_URL,
+    get BASE_URL() { return getBaseUrl(); },
+    get SPEECH_URL() { return getSpeechUrl(); },
+    get HEALTH_URL() { return getHealthUrl(); },
+    getBaseUrl,
+    setBaseUrl,
+    getLastHealthState: () => lastHealthState,
+    resetCooldown: () => { offlineCooldownUntil = 0; },
     isActive,
     isEnabled,
     setEnabled,

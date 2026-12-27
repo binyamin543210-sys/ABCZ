@@ -372,10 +372,11 @@ let listening = false;
               break;
             }
           }
-          if (allPlayed || seq !== ttsSeq) { finish(); return; }
+          if (allPlayed || seq !== ttsSeq) { refreshModalVoiceStatusPill(false); finish(); return; }
         }
       } catch (e) {
         console.warn("Shauli TTS fallback:", e?.code || e?.status || e?.message || "error");
+        refreshModalVoiceStatusPill(false);
         if (!_shauliWarnedThisSession) {
           _shauliWarnedThisSession = true;
           const reason = e?.status === 401
@@ -739,6 +740,51 @@ let listening = false;
     startListenSession();
   }
 
+  function openShauliSettingsInApp() {
+    stopAll();
+    $("gihariModal")?.classList.add("hidden");
+    $("btnHeaderSettings")?.click();
+    setTimeout(() => {
+      const card = $("settingsShauliCard");
+      if (card) {
+        card.open = true;
+        try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
+      }
+    }, 120);
+  }
+
+  async function refreshModalVoiceStatusPill(runProbe = false) {
+    const pill = $("gihariVoiceStatusPill");
+    const st = window.ShauliTts;
+    if (!pill || !st) return;
+    if (!st.hasToken()) {
+      pill.textContent = "🔑 חסר טוקן שאולי";
+      pill.title = "לחץ להזנת טוקן שאולי בהגדרות (כרגע פועל קול גברי חלופי)";
+      return;
+    }
+    if (!st.isEnabled()) {
+      pill.textContent = "⏸️ שאולי מושהה";
+      pill.title = "לחץ להפעלת קול שאולי בהגדרות";
+      return;
+    }
+    if (runProbe) {
+      pill.textContent = "🩺 בודק שאולי…";
+      if (typeof st.resetCooldown === "function") st.resetCooldown();
+      await st.checkHealth(2600);
+    }
+    const hs = typeof st.getLastHealthState === "function" ? st.getLastHealthState() : "unknown";
+    if (hs === "online") {
+      pill.textContent = "🎙️ שאולי מחובר ✅";
+      pill.title = `שרת שאולי פעיל (${st.BASE_URL})`;
+    } else if (hs === "offline") {
+      pill.textContent = "⚠️ שרת שאולי כבוי";
+      pill.title = `שרת שאולי (${st.BASE_URL}) כבוי או לא נגיש – לחץ להגדרות / בדיקה מחדש`;
+    } else {
+      pill.textContent = "🎙️ שאולי מוגדר";
+      pill.title = "לחץ לבדיקת חיבור לשרת שאולי";
+    }
+  }
+
   function renderMuteBtn() {
     const b = $("gihariMuteBtn");
     if (!b) return;
@@ -760,11 +806,29 @@ let listening = false;
     content.classList.add("gihari-sheet");
 
     if (header && !$("gihariMuteBtn")) {
+      const voicePill = document.createElement("button");
+      voicePill.id = "gihariVoiceStatusPill";
+      voicePill.type = "button";
+      voicePill.className = "ghost-pill small";
+      voicePill.style.marginRight = "auto";
+      voicePill.style.marginLeft = "6px";
+      voicePill.style.fontSize = "0.74rem";
+      voicePill.onclick = async () => {
+        if (!window.ShauliTts?.hasToken() || !window.ShauliTts?.isEnabled()) {
+          openShauliSettingsInApp();
+          return;
+        }
+        await refreshModalVoiceStatusPill(true);
+        if (window.ShauliTts?.getLastHealthState?.() === "offline") {
+          openShauliSettingsInApp();
+        }
+      };
+      header.insertBefore(voicePill, header.lastElementChild);
+
       const muteBtn = document.createElement("button");
       muteBtn.id = "gihariMuteBtn";
       muteBtn.type = "button";
       muteBtn.className = "ghost-pill small";
-      muteBtn.style.marginRight = "auto";
       muteBtn.style.marginLeft = "8px";
       muteBtn.onclick = () => {
         unlockAudio();
@@ -774,6 +838,7 @@ let listening = false;
       };
       header.insertBefore(muteBtn, header.lastElementChild);
       renderMuteBtn();
+      refreshModalVoiceStatusPill(false);
     }
 
     const row = document.createElement("div");
@@ -893,12 +958,26 @@ let listening = false;
     if (!card || card.dataset.bound || !window.ShauliTts) return;
     card.dataset.bound = "1";
     const inp = $("shauliTokenInput");
+    const urlInp = $("shauliUrlInput");
     const persistCb = $("shauliPersistToggle");
     const enabledCb = $("shauliEnabledToggle");
+    if (urlInp && typeof window.ShauliTts.getBaseUrl === "function") {
+      urlInp.value = window.ShauliTts.getBaseUrl();
+    }
     if (inp && window.ShauliTts.hasToken()) {
       inp.placeholder = "טוקן שמור (הדבק כאן כדי להחליף)";
     }
     updateShauliSettingsStatus();
+
+    const saveUrlIfPresent = () => {
+      if (urlInp && typeof window.ShauliTts.setBaseUrl === "function") {
+        urlInp.value = window.ShauliTts.setBaseUrl(urlInp.value);
+      }
+    };
+    urlInp?.addEventListener("change", () => {
+      saveUrlIfPresent();
+      updateShauliSettingsStatus(`🔗 כתובת שרת עודכנה: ${window.ShauliTts.BASE_URL}`);
+    });
 
     enabledCb?.addEventListener("change", () => {
       window.ShauliTts.setEnabled(Boolean(enabledCb.checked));
@@ -917,8 +996,14 @@ let listening = false;
     });
 
     $("shauliTokenSave")?.addEventListener("click", () => {
+      saveUrlIfPresent();
       const val = (inp?.value || "").trim();
       if (!val) {
+        if (window.ShauliTts.hasToken()) {
+          updateShauliSettingsStatus(`✅ כתובת השרת נשמרה (${window.ShauliTts.BASE_URL})`);
+          try { showToast("✅ כתובת שרת שאולי נשמרה"); } catch {}
+          return;
+        }
         try { showToast("הדבק תחילה את טוקן הגישה של שאולי"); } catch {}
         return;
       }
@@ -944,13 +1029,16 @@ let listening = false;
     });
 
     $("shauliHealthBtn")?.addEventListener("click", async () => {
+      saveUrlIfPresent();
       updateShauliSettingsStatus("🩺 בודק זמינות שרת (/health)...");
-      const res = await window.ShauliTts.checkHealth();
+      const res = await window.ShauliTts.checkHealth(4500);
       updateShauliSettingsStatus(res.ok ? `✅ ${res.message}` : `⚠️ ${res.message}`);
+      refreshModalVoiceStatusPill(false);
     });
 
     $("shauliTestBtn")?.addEventListener("click", async () => {
       unlockAudio();
+      saveUrlIfPresent();
       const typed = (inp?.value || "").trim();
       if (typed) {
         window.ShauliTts.setToken(typed, { persist: persistCb ? Boolean(persistCb.checked) : true });
@@ -1158,6 +1246,7 @@ let listening = false;
         enhanceModal();
         compactGihariSummary();
         renderMuteBtn();
+        refreshModalVoiceStatusPill(true);
         const mic = $("gihariMicBtn");
         if (mic) mic.onclick = () => { unlockAudio(); listen(); };
         updateUndoBtn();

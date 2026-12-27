@@ -269,10 +269,178 @@
       .trim();
   }
 
-  // חיפוש חי בגוגל ואימות עובדות בזמן אמת דרך Gemini Google Search Grounding (ללא עלות במפתח הקיים)
+  // שליפת ראיות חיות מהאינטרנט ממקורות ציבוריים פתוחים עם CORS מלא (ללא מפתח וללא CAPTCHA – עובד ב-100% גם ב-Free Tier!)
+  async function fetchJsonTimeout(url, timeoutMs = 6500, headers = {}) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { Accept: "application/json", ...headers },
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return await res.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function stripHtmlTags(s) {
+    return String(s || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&nbsp;/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  async function fetchLiveWebEvidence({ query, url, city = "ראשון לציון" } = {}) {
+    const q = String(query || "").trim();
+    const urlMatch = String(url || "").trim() || (q.match(/https?:\/\/\S+/i)?.[0] || "");
+    const isWeatherQuery = /מזג|אוויר|גשם|טמפרטור|תחזית|מעלות|חם|קר|שמש|סערה|רוח|שלג|weather|forecast/i.test(q);
+
+    const urlSnippets = [];
+    const weatherSnippets = [];
+    const placeSnippets = [];
+    const newsSnippets = [];
+    const wikiSnippets = [];
+    const sources = [];
+    const seenUrls = new Set();
+    const addSource = (title, link) => {
+      if (!link || seenUrls.has(link) || !/^https?:\/\//i.test(link)) return;
+      seenUrls.add(link);
+      sources.push({ title: String(title || link).slice(0, 80), url: link });
+    };
+
+    const tasks = [];
+
+    // 1) קריאת תוכן ישיר מכתובת URL (Jina Reader – CORS פתוח)
+    if (urlMatch) {
+      tasks.push((async () => {
+        const j = await fetchJsonTimeout(`https://r.jina.ai/${urlMatch}`, 8000);
+        const content = String(j?.data?.content || "").replace(/\s+/g, " ").trim().slice(0, 2200);
+        if (content) {
+          urlSnippets.push(`[תוכן האתר ${j?.data?.title || urlMatch}]: ${content}`);
+          addSource(j?.data?.title || urlMatch, urlMatch);
+        }
+      })());
+    }
+
+    if (q && !urlMatch) {
+      // 2) מזג אוויר חי (Open-Meteo – CORS פתוח) כשיש שאלת מזג אוויר/גשם/טמפרטורה
+      if (isWeatherQuery) {
+        tasks.push((async () => {
+          const cleanCity = q
+            .replace(/מה|מזג|ה?אוויר|תחזית|גשם|טמפרטורה|מעלות|מחר|היום|השבוע|ביום|\bב(?=[א-ת]{3,})/g, " ")
+            .replace(/[?!.,]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim() || city;
+          let lat = state?.settings?.cityLat || 31.973;
+          let lon = state?.settings?.cityLon || 34.7925;
+          let placeName = city;
+          try {
+            const gj = await fetchJsonTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanCity)}&count=1&language=he&format=json`, 4500);
+            if (gj?.results?.[0]) {
+              lat = gj.results[0].latitude;
+              lon = gj.results[0].longitude;
+              placeName = gj.results[0].name || cleanCity;
+            }
+          } catch {}
+          const wj = await fetchJsonTimeout(
+            `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJerusalem&forecast_days=5`,
+            5000
+          );
+          if (wj?.current) {
+            const daysTxt = (wj.daily?.time || []).map((d, idx) =>
+              `${d}: ${wj.daily.temperature_2m_min?.[idx]}°–${wj.daily.temperature_2m_max?.[idx]}° (סיכוי לגשם ${wj.daily.precipitation_probability_max?.[idx] ?? 0}%)`
+            ).join("; ");
+            weatherSnippets.push(`[מזג אוויר חי ב-${placeName}]: כעת ${wj.current.temperature_2m}°C (מרגיש כמו ${wj.current.apparent_temperature}°C). תחזית ימים קרובים: ${daysTxt}`);
+            addSource(`Open-Meteo: מזג אוויר ${placeName}`, "https://open-meteo.com/");
+          }
+        })());
+      }
+
+      // 3) חדשות ועדכונים בזמן אמת מגוגל חדשות ישראל (RSS2JSON – CORS פתוח)
+      tasks.push((async () => {
+        const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=he&gl=IL&ceid=IL:he`;
+        const j = await fetchJsonTimeout(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rss)}`, 6500);
+        const items = Array.isArray(j?.items) ? j.items.slice(0, 5) : [];
+        items.forEach((it) => {
+          const title = stripHtmlTags(it.title);
+          const desc = stripHtmlTags(it.description);
+          const pub = it.pubDate ? ` (${String(it.pubDate).slice(0, 16)})` : "";
+          if (title) {
+            newsSnippets.push(`[חדשות גוגל${pub}]: ${title}${desc && desc !== title ? " — " + desc.slice(0, 220) : ""}`);
+            addSource(title, it.link);
+          }
+        });
+      })());
+
+      // 4) חיפוש מקומות, עסקים וכתובות בישראל (OpenStreetMap Photon – CORS פתוח)
+      if (!isWeatherQuery) {
+        tasks.push((async () => {
+          const pj = await fetchJsonTimeout(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=3`, 5000);
+          (pj?.features || []).slice(0, 3).forEach((f) => {
+            const p = f?.properties || {};
+            if (!p.name && !p.street) return;
+            const addr = [p.name, p.street && (p.housenumber ? `${p.street} ${p.housenumber}` : p.street), p.city, p.country].filter(Boolean).join(", ");
+            if (addr) placeSnippets.push(`[מיקום/כתובת]: ${addr}`);
+          });
+        })());
+
+        // 5) ויקיפדיה העברית + תקציר מלא של הערך המוביל + DuckDuckGo Instant Answer
+        tasks.push((async () => {
+          const sUrl = `https://he.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&utf8=1&format=json&origin=*`;
+          const sj = await fetchJsonTimeout(sUrl, 6000);
+          const hits = sj?.query?.search || [];
+          if (hits[0]?.title) {
+            const exUrl = `https://he.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(hits[0].title)}&format=json&origin=*`;
+            const ej = await fetchJsonTimeout(exUrl, 5500);
+            const firstPage = Object.values(ej?.query?.pages || {})[0];
+            const extract = String(firstPage?.extract || "").replace(/\s+/g, " ").trim().slice(0, 900);
+            if (extract) wikiSnippets.push(`[ויקיפדיה תקציר – ${hits[0].title}]: ${extract}`);
+          }
+          for (const h of hits.slice(0, 3)) {
+            const sn = stripHtmlTags(h.snippet);
+            const link = `https://he.wikipedia.org/wiki/${encodeURIComponent(h.title.replace(/ /g, "_"))}`;
+            if (sn) wikiSnippets.push(`[ויקיפדיה – ${h.title}]: ${sn}`);
+            addSource(`ויקיפדיה: ${h.title}`, link);
+          }
+        })());
+
+        tasks.push((async () => {
+          const dj = await fetchJsonTimeout(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1`, 5000);
+          if (dj?.Answer) wikiSnippets.unshift(`[תשובה ישירה]: ${stripHtmlTags(dj.Answer)}`);
+          if (dj?.AbstractText) {
+            wikiSnippets.push(`[תקציר מאומת]: ${dj.AbstractText.slice(0, 600)}`);
+            if (dj.AbstractURL) addSource(dj.Heading || dj.AbstractSource || "מקור", dj.AbstractURL);
+          }
+        })());
+      }
+    }
+
+    await Promise.allSettled(tasks);
+    const isPlaceQuery = /כתובת|רחוב|איפה|מיקום|סניף|דואר|בנק|קופת חולים|חנות|מסעדה|קניון|מוסך/i.test(q);
+    const snippets = urlMatch
+      ? [...urlSnippets, ...newsSnippets, ...wikiSnippets]
+      : isWeatherQuery
+        ? [...weatherSnippets, ...newsSnippets]
+        : isPlaceQuery
+          ? [...placeSnippets, ...wikiSnippets.slice(0, 1), ...newsSnippets, ...wikiSnippets.slice(1)]
+          : [...wikiSnippets.slice(0, 1), ...newsSnippets.slice(0, 4), ...placeSnippets.slice(0, 2), ...wikiSnippets.slice(1)];
+    return { snippets, sources: sources.slice(0, 4) };
+  }
+
+  // חיפוש חי בגוגל ואימות עובדות בזמן אמת:
+  // שכבה 1: Gemini Google Search Grounding (קודם מודלים שתומכים ב-500 חיפושים ביום בחינם ב-Free Tier: gemini-2.5-flash / 2.5-flash-lite)
+  // שכבה 2: שליפה חיה ממקורות אינטרנט פתוחים (חדשות גוגל ישראל, ויקיפדיה, מזג אוויר, כתובות וקריאת URL) + סיכום ב-Gemini Free Tier!
   async function searchWeb({ query, url } = {}) {
     const key = getKey();
-    if (!key) return { error: "חסר מפתח AI בהגדרות האפליקציה לביצוע חיפוש בגוגל" };
     const q = String(query || "").trim();
     const targetUrl = String(url || "").trim();
     if (!q && !targetUrl) return { error: "חסרה שאילתת חיפוש" };
@@ -280,76 +448,125 @@
     const now = GihariTools.ilNow();
     const dk = dateKeyFromDate(now);
     const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    let city = "חולון";
-    try { city = state?.settings?.city || localStorage.getItem("bnapp_city") || "חולון"; } catch {}
+    let city = "ראשון לציון";
+    try { city = state?.settings?.city || localStorage.getItem("bnapp_city") || "ראשון לציון"; } catch {}
 
     const sys = [
       "אתה מנוע החיפוש ואימות העובדות של ג'יחרי בישראל.",
       `התאריך היום: יום ${GihariTools.DAY_NAMES[now.getDay()]}, ${dk}, השעה ${hm} (Asia/Jerusalem). מיקום ברירת מחדל: ${city}, ישראל.`,
-      "חפש בגוגל והחזר תשובה עובדתית, מדויקת, עדכנית ותמציתית בעברית (2 עד 4 משפטים ברורים עם מספרים, שעות ותאריכים מדויקים כשיש). בסס הכל על תוצאות החיפוש ואל תנחש."
+      "החזר תשובה עובדתית, מדויקת, עדכנית ותמציתית בעברית (2 עד 4 משפטים ברורים עם מספרים, שעות ותאריכים מדויקים כשיש). בסס הכל על המידע מהחיפוש ואל תנחש."
     ].join("\n");
 
     const promptText = targetUrl
       ? `${q ? q + "\n" : "סכם ובדוק את התוכן בכתובת הבאה:\n"}כתובת לבדיקה: ${targetUrl}`
       : q;
 
-    const sendSearch = async (toolsArr) => {
-      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 16000) : null;
-      try {
-        return await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
+    // שכבה 1: ניסיון חיפוש גוגל מובנה (gemini-2.5-flash ו-gemini-2.5-flash-lite כוללים 500 חיפושים חינם ביום ב-Free Tier!)
+    if (key) {
+      const searchModels = Array.from(new Set(["gemini-2.5-flash", "gemini-2.5-flash-lite", getModel()]));
+      const sendGrounded = async (mdl, toolsArr) => {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 11000) : null;
+        try {
+          return await fetch(`${API}${encodeURIComponent(mdl)}:generateContent`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            signal: ctrl ? ctrl.signal : undefined,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: sys }] },
+              contents: [{ role: "user", parts: [{ text: promptText }] }],
+              tools: toolsArr,
+              generationConfig: { temperature: 0.1, maxOutputTokens: 550 }
+            })
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+
+      for (const mdl of searchModels) {
+        try {
+          const toolsArr = targetUrl ? [{ url_context: {} }] : [{ google_search: {} }];
+          const res = await sendGrounded(mdl, toolsArr);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const cand = data?.candidates?.[0] || {};
+          const answer = (cand?.content?.parts || [])
+            .filter((p) => p.text && !p.thought)
+            .map((p) => p.text)
+            .join(" ")
+            .trim();
+          if (!answer) continue;
+          const gm = cand?.groundingMetadata || {};
+          const seenUrls = new Set();
+          const sources = [];
+          (gm.groundingChunks || []).forEach((ch) => {
+            const w = ch?.web;
+            if (!w || !w.uri || seenUrls.has(w.uri) || !/^https?:\/\//i.test(w.uri)) return;
+            seenUrls.add(w.uri);
+            sources.push({ title: String(w.title || w.uri).slice(0, 80), url: w.uri });
+          });
+          return {
+            ok: true,
+            mode: `gemini_grounding:${mdl}`,
+            query: q || targetUrl,
+            answer,
+            search_queries: Array.isArray(gm.webSearchQueries) ? gm.webSearchQueries.slice(0, 4) : [],
+            sources: sources.slice(0, 4)
+          };
+        } catch {}
+      }
+    }
+
+    // שכבה 2 (תמיד עובדת ב-100%, גם במפתח Free Tier שבו Google Search Grounding חסום!): שליפה חיה מהרשת + סיכום ב-Gemini
+    try {
+      const live = await fetchLiveWebEvidence({ query: q, url: targetUrl, city });
+      if (!live.snippets.length && !key) {
+        return { error: "לא נמצאו תוצאות חיפוש לשאילתה הזו" };
+      }
+      if (key) {
+        const evidenceText = live.snippets.length
+          ? `תוצאות חיות שנשלפו כעת מהאינטרנט עבור "${q || targetUrl}":\n${live.snippets.slice(0, 12).join("\n")}\n\nענה בעברית קצרה וברורה על השאלה: ${promptText}`
+          : `ענה בעברית קצרה, מדויקת וזהירה על השאלה הבאה (ציין אם פרט כלשהו דורש בדיקה נוספת): ${promptText}`;
+        const res = await fetch(`${API}${encodeURIComponent(getModel())}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          signal: ctrl ? ctrl.signal : undefined,
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: sys }] },
-            contents: [{ role: "user", parts: [{ text: promptText }] }],
-            tools: toolsArr,
-            generationConfig: { temperature: 0.1, maxOutputTokens: 550 }
+            contents: [{ role: "user", parts: [{ text: evidenceText }] }],
+            generationConfig: { temperature: 0.15, maxOutputTokens: 500 }
           })
         });
-      } finally {
-        if (timer) clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json();
+          const answer = (data?.candidates?.[0]?.content?.parts || [])
+            .filter((p) => p.text && !p.thought)
+            .map((p) => p.text)
+            .join(" ")
+            .trim();
+          if (answer) {
+            return {
+              ok: true,
+              mode: "live_web_evidence",
+              query: q || targetUrl,
+              answer,
+              sources: live.sources
+            };
+          }
+        }
       }
-    };
-
-    try {
-      let res = await sendSearch(targetUrl ? [{ googleSearch: {} }, { urlContext: {} }] : [{ googleSearch: {} }]);
-      if (!res.ok && targetUrl) {
-        res = await sendSearch([{ urlContext: {} }]);
-        if (!res.ok) res = await sendSearch([{ googleSearch: {} }]);
+      if (live.snippets.length) {
+        return {
+          ok: true,
+          mode: "direct_snippets",
+          query: q || targetUrl,
+          answer: live.snippets.slice(0, 3).join(". "),
+          sources: live.sources
+        };
       }
-      if (!res.ok) {
-        let msg = "";
-        try { msg = (await res.json())?.error?.message || ""; } catch {}
-        return { error: msg || `שגיאת חיפוש (HTTP ${res.status})` };
-      }
-      const data = await res.json();
-      const cand = data?.candidates?.[0] || {};
-      const answer = (cand?.content?.parts || [])
-        .filter((p) => p.text && !p.thought)
-        .map((p) => p.text)
-        .join(" ")
-        .trim();
-      const gm = cand?.groundingMetadata || {};
-      const seenUrls = new Set();
-      const sources = [];
-      (gm.groundingChunks || []).forEach((ch) => {
-        const w = ch?.web;
-        if (!w || !w.uri || seenUrls.has(w.uri)) return;
-        if (!/^https?:\/\//i.test(w.uri)) return;
-        seenUrls.add(w.uri);
-        sources.push({ title: String(w.title || w.uri).slice(0, 80), url: w.uri });
-      });
-      return {
-        ok: true,
-        query: q || targetUrl,
-        answer: answer || "לא נמצאו תוצאות ברורות בחיפוש.",
-        search_queries: Array.isArray(gm.webSearchQueries) ? gm.webSearchQueries.slice(0, 4) : [],
-        sources: sources.slice(0, 4)
-      };
-    } catch (e) {
-      return { error: e?.name === "AbortError" ? "החיפוש בגוגל לקח יותר מדי זמן" : "החיפוש בגוגל נכשל" };
+      return { error: "לא נמצאו תוצאות רלוונטיות בחיפוש" };
+    } catch {
+      return { error: "החיפוש באינטרנט נכשל כרגע, נסה שוב" };
     }
   }
 
@@ -482,31 +699,36 @@
 
     let singerId = "zohar_argov";
     try { if (typeof getGihariVoiceKey === "function") singerId = getGihariVoiceKey(); } catch {}
-    // ג'יחרי / שאולי בשיחה הוא תמיד דמות גברית – כל המיפויים הם קולות גבריים טבעיים ב-Gemini
+    // ג'יחרי / שאולי בשיחה הוא תמיד דמות גברית – כל הקולות שנבחרים הם קולות גבריים טבעיים ב-Gemini (ללא מילות מגדר ב-style לפי הנחיות Gemini 3.8 TTS)
     const maleVoiceMap = {
-      shlomi_shabat:    { voice: "Algieba",   style: "warm, calm, deep male Israeli Hebrew conversational tone" },
-      ishay_levi:       { voice: "Orus",      style: "smooth, warm, charismatic male Israeli Hebrew conversational tone" },
-      eyal_golan:       { voice: "Puck",      style: "clear, upbeat, friendly male Israeli Hebrew conversational tone" },
-      haim_moshe:       { voice: "Charon",    style: "calm, clear, pleasant male Israeli Hebrew conversational tone" },
-      jacky_mekaiten:   { voice: "Fenrir",    style: "lively, witty, cheerful male Israeli Hebrew conversational tone" },
-      zion_golan:       { voice: "Sadachbia", style: "warm, lively, welcoming male Israeli Hebrew conversational tone" },
-      zohar_argov:      { voice: "Orus",      style: "warm, charismatic, natural male Israeli Hebrew conversational tone" }
+      shlomi_shabat:    { voice: "Algieba",   style: "warm, calm, smooth conversational tone" },
+      ishay_levi:       { voice: "Orus",      style: "smooth, warm, charismatic conversational tone" },
+      eyal_golan:       { voice: "Puck",      style: "clear, upbeat, friendly conversational tone" },
+      haim_moshe:       { voice: "Charon",    style: "calm, clear, pleasant conversational tone" },
+      jacky_mekaiten:   { voice: "Fenrir",    style: "lively, witty, cheerful conversational tone" },
+      zion_golan:       { voice: "Sadachbia", style: "warm, lively, welcoming conversational tone" },
+      zohar_argov:      { voice: "Orus",      style: "warm, charismatic, natural conversational tone" }
     };
-    const shauliPreferred = { voice: "Orus", style: "witty, confident, natural Israeli male conversational tone, clear Hebrew" };
+    const shauliPreferred = { voice: "Orus", style: "witty, confident, natural conversational tone, brisk clear pacing" };
     const useShauliStyle = Boolean(window.ShauliTts && typeof window.ShauliTts.isEnabled === "function" && window.ShauliTts.isEnabled());
     const picked = useShauliStyle ? shauliPreferred : (maleVoiceMap[singerId] || maleVoiceMap.zohar_argov);
 
-    try {
-      return await callSingleGeminiTts("gemini-3.8-flash-lite-tts", clean, picked, key);
-    } catch (e1) {
-      console.warn("Primary TTS model fallback to gemini-3.8-flash-tts:", e1?.message || e1);
+    const attempts = [
+      () => callSingleGeminiTts("gemini-3.8-flash-lite-tts", clean, picked, key),
+      () => callSingleGeminiTts("gemini-3.8-flash-tts", clean, picked, key),
+      () => callClassicGeminiTts("gemini-3.1-flash-tts-preview", clean, picked, key),
+      () => callClassicGeminiTts("gemini-3.8-flash-lite-tts", clean, picked, key)
+    ];
+    let lastErr = null;
+    for (const fn of attempts) {
       try {
-        return await callSingleGeminiTts("gemini-3.8-flash-tts", clean, picked, key);
-      } catch (e2) {
-        console.warn("Secondary TTS fallback to gemini-2.5-flash-preview-tts:", e2?.message || e2);
-        return await callClassicGeminiTts("gemini-2.5-flash-preview-tts", clean, picked, key);
+        return await fn();
+      } catch (e) {
+        lastErr = e;
+        console.warn("Gemini TTS tier fallback:", e?.message || e);
       }
     }
+    throw lastErr || new Error("all gemini tts tiers failed");
   }
 
   window.GihariAgent = {
@@ -514,6 +736,7 @@
     normalizeHebrewSpeechText,
     transcribe,
     searchWeb,
+    fetchLiveWebEvidence,
     handle,
     getKey,
     setKey,

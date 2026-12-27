@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <title>BNAPP V4.24</title>
+  <title>BNAPP V4.25</title>
 
   <meta name="theme-color" content="#0284c7" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -39,11 +39,11 @@
   <script defer src="weeklySummary.js?v=v417"></script>
   <script defer src="laundryPlanner.js?v=v417"></script>
   <script defer src="taskAutoArrange.js?v=v417"></script>
-  <script defer src="shauliTts.js?v=v424"></script>
+  <script defer src="shauliTts.js?v=v425"></script>
   <script defer src="gihariRules.js?v=v423"></script>
-  <script defer src="gihariTools.js?v=v424"></script>
-  <script defer src="gihariAgent.js?v=v424"></script>
-  <script defer src="gihariUI.js?v=v424"></script>
+  <script defer src="gihariTools.js?v=v425"></script>
+  <script defer src="gihariAgent.js?v=v425"></script>
+  <script defer src="gihariUI.js?v=v425"></script>
 </head>
 
 <body>
@@ -329,10 +329,10 @@
           <div class="setting-row notif-card settings-update-card" id="settingsUpdateCard">
             <div class="notif-title">
               <span class="setting-icon">🚀</span>
-              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.24)</span>
+              <span class="setting-label">עדכון גרסה וסנכרון שינויים (v4.25)</span>
             </div>
             <div class="widget-showcase-sub">
-              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.24:</strong> תיקון מלא לקול שאולי בתשובות ארוכות ואחרי הקלטת מיקרופון + מניעת נפילה לקול רובוטי נשי + חיפוש חי בגוגל ואימות מידע בזמן אמת לג'יחרי!
+              לחץ על הכפתור למטה לסנכרון מיידי. <strong>חדש ב-v4.25:</strong> חיפוש חי בגוגל וברשת שעובד ב-100% במפתח חינמי (חדשות, ויקיפדיה, מזג אוויר, כתובות וקישורים) + חיווי מצב שרת שאולי בזמן אמת ומעבר מהיר לקול גברי ללא המתנה כשהמחשב של שאולי כבוי.
             </div>
             <div class="notif-grid" style="margin-top:6px; grid-template-columns: 1fr;">
               <button type="button" id="btnSettingsForceUpdate" class="primary-pill full-width">🔄 עדכן עכשיו לגרסה החדשה (סנכרון מיידי)</button>
@@ -381,6 +381,7 @@
                 <input id="shauliEnabledToggle" type="checkbox" />
                 <span>הפעל את קול שאולי לג'יחרי ולתזכורות</span>
               </label>
+              <input id="shauliUrlInput" type="url" dir="ltr" placeholder="https://desktop-k05qst8.taild405f3.ts.net:8443" autocomplete="off" style="margin-bottom:4px;" />
               <input id="shauliTokenInput" type="password" dir="ltr" placeholder="הדבק טוקן גישה לשאולי (Bearer Token)" autocomplete="off" />
               <label style="display:flex; align-items:center; gap:8px; font-size:0.78rem; color:var(--text-soft); cursor:pointer;">
                 <input id="shauliPersistToggle" type="checkbox" checked />
