@@ -4,6 +4,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import java.util.HashSet;
+import java.util.Set;
 
 /** עזרים משותפים: פתיחת BNAPP עם ג'יחרי במצב האזנה + העדפות. */
 final class Launch {
@@ -59,5 +61,19 @@ final class Launch {
 
     static void setWakeEnabled(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean("wake_enabled", on).apply();
+    }
+
+    static Set<String> getCustomWakePhrases(Context ctx) {
+        Set<String> raw = prefs(ctx).getStringSet("custom_wake_phrases", null);
+        return raw == null ? new HashSet<>() : new HashSet<>(raw);
+    }
+
+    static void addCustomWakePhrase(Context ctx, String phrase) {
+        if (phrase == null) return;
+        String clean = phrase.replace("✔", "").trim();
+        if (clean.length() < 3) return;
+        Set<String> set = getCustomWakePhrases(ctx);
+        set.add(clean);
+        prefs(ctx).edit().putStringSet("custom_wake_phrases", set).apply();
     }
 }

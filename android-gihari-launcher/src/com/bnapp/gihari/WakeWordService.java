@@ -23,6 +23,8 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * "הלו ג'יחרי": האזנה רציפה ברקע בעזרת זיהוי הדיבור של גוגל (חינם, בלי ספריות).
@@ -238,8 +240,9 @@ public class WakeWordService extends Service {
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (list == null || list.isEmpty()) return;
         diagHeard = list.get(0);
+        Set<String> custom = Launch.getCustomWakePhrases(this);
         for (String s : list) {
-            if (containsWakeWord(s)) {
+            if (containsWakeWord(s, custom)) {
                 triggeredThisSession = true;
                 diagHeard = "✔ " + s;
                 onWakeWord();
@@ -248,13 +251,47 @@ public class WakeWordService extends Service {
         }
     }
 
-    /** התאמה גמישה לשם "ג'יחרי" בכל הכתיבים האפשריים שזיהוי הדיבור מחזיר. */
+    private static final String[] DIRECT_STEMS = new String[] {
+        "גיחרי", "גיהרי", "גחרי", "גיכרי", "גכרי", "גיחארי", "גיהארי", "גיכארי",
+        "גיחריי", "גיחלי", "גחלי", "גיכלי", "גיחתי", "גיכי", "גיחי", "גיקרי",
+        "גקרי", "גיאחרי", "גיאכרי", "גיחורי", "גיחראי", "גחראי", "גיארי",
+        "גיפרי", "גחלי", "גיהלי", "גייחרי", "גייכרי", "גייכי", "גייחי",
+        "ציחרי", "ציכרי", "זיחרי", "זיכרי", "דיחרי", "דגיחרי", "שיחרי", "חיחרי",
+        "gihari", "jihari", "giheri", "jichri", "gichri", "jichari", "gichari",
+        "jikhri", "gikhri", "jeehari", "geehari", "gihri", "jihri", "gihary", "jihary"
+    };
+
+    // שכבה 2: קידומת ("הלו / אלו / היי / שלום / יא") + כל הטיה פונטית של "ג'יחרי" (כולל "הלו ג'י אחי", "הלו ג'יכי", "הלו ג'י ארי", "הלו ג'ירי", "הלו ג'יח"...)
+    // מוגן מפני הפעלות שווא על "הלו", "הלו אחי", "הלו גבר", "הלו גיא", "הלו גיל", "הלו גל"!
+    private static final Pattern PREFIX_FUZZY_RE = Pattern.compile(
+        "(הלו|אלו|האלו|חלו|היי|שלום|יא|hello|halo)" +
+        "(ד?[גזצ][ייאו]*([חכהקע]|א[חכהר]|י[חכהר]|רי)|[שחכ]י?[חכה]רי|י[חכה]רי)"
+    );
+
+    static String normalizePhrase(String raw) {
+        if (raw == null) return "";
+        return raw.toLowerCase(Locale.ROOT).replaceAll("[\\s'’`׳\"״\\-_.,!?]", "");
+    }
+
     static boolean containsWakeWord(String raw) {
-        if (raw == null) return false;
-        String t = raw.toLowerCase(Locale.ROOT).replaceAll("[\\s'’`׳\"״\\-_.,!?]", "");
-        return t.contains("גיחרי") || t.contains("גיהרי") || t.contains("גחרי")
-            || t.contains("גיחארי") || t.contains("גיהארי") || t.contains("גיחריי")
-            || t.contains("gihari") || t.contains("jihari") || t.contains("giheri");
+        return containsWakeWord(raw, null);
+    }
+
+    /** התאמה פונטית רחבה לסלנג התימני "הלו ג'יחרי" בכל ההטיות שגוגל מתמללת (+ ביטויים שנלמדו). */
+    static boolean containsWakeWord(String raw, Set<String> customPhrases) {
+        String t = normalizePhrase(raw);
+        if (t.length() < 4) return false;
+        for (String stem : DIRECT_STEMS) {
+            if (t.contains(stem)) return true;
+        }
+        if (PREFIX_FUZZY_RE.matcher(t).find()) return true;
+        if (customPhrases != null) {
+            for (String cp : customPhrases) {
+                String nc = normalizePhrase(cp);
+                if (nc.length() >= 4 && t.contains(nc)) return true;
+            }
+        }
+        return false;
     }
 
     private void onWakeWord() {

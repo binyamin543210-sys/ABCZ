@@ -81,6 +81,15 @@ public class SettingsActivity extends Activity {
         diagView.setBackgroundColor(Color.parseColor("#e2e8f0"));
         diagView.setPadding(dp(10), dp(10), dp(10), dp(10));
         root.addView(diagView);
+        root.addView(button("➕ למד את מה ששמע עכשיו כמילת השכמה", v -> {
+            String heard = WakeWordService.diagHeard.replace("✔", "").trim();
+            if (heard.length() < 3) {
+                toast("אמור קודם \"הלו ג'יחרי\" כדי שאשמע ואלמד");
+                return;
+            }
+            Launch.addCustomWakePhrase(this, heard);
+            toast("נלמד! מעכשיו גם \"" + heard + "\" יפעיל את ג'יחרי ✅");
+        }));
         setContentView(scroll);
 
         wakeSwitch.setOnCheckedChangeListener((btn, checked) -> {
