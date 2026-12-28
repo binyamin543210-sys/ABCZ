@@ -38,10 +38,39 @@ public class WakeWordService extends Service {
 
     static volatile boolean running = false;
 
+    // ---- אבחון חי (מוצג במסך ההגדרות) ----
+    static volatile String diagHeard = "";
+    static volatile String diagError = "";
+    static volatile String diagState = "";
+    static volatile int diagCycles = 0;
+    static volatile String diagEngine = "";
+
+    static String errorName(int e) {
+        switch (e) {
+            case 1: return "שגיאת רשת (1)";
+            case 2: return "רשת לא זמינה (2)";
+            case 3: return "שגיאת אודיו (3)";
+            case 4: return "שגיאת שרת (4)";
+            case 5: return "שגיאת לקוח (5)";
+            case 6: return "לא נשמע דיבור (6)";
+            case 7: return "לא זוהה טקסט (7)";
+            case 8: return "מזהה עסוק (8)";
+            case 9: return "אין הרשאה (9)";
+            case 10: return "יותר מדי בקשות (10)";
+            case 11: return "השירות מנותק (11)";
+            case 12: return "שפה לא נתמכת (12)";
+            case 13: return "שפה לא זמינה (13)";
+            default: return "שגיאה " + e;
+        }
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable restartRunnable = new Runnable() {
+        @Override public void run() { startListening(); }
+    };
     private SpeechRecognizer recognizer;
     private boolean loopActive = false;
-    private boolean preferOffline = true;
+    private boolean preferOffline = false;
     private int errorStreak = 0;
     private long pausedUntil = 0L;
     private boolean triggeredThisSession = false;
@@ -113,28 +142,35 @@ public class WakeWordService extends Service {
 
     private void scheduleRestart(long delayMs) {
         if (!loopActive) return;
-        handler.removeCallbacks(this::startListening);
-        handler.postDelayed(this::startListening, delayMs);
+        handler.removeCallbacks(restartRunnable);
+        handler.postDelayed(restartRunnable, delayMs);
     }
 
     private void startListening() {
         if (!loopActive) return;
         long now = System.currentTimeMillis();
         if (now < pausedUntil) {
+            diagState = "בהפסקה אחרי הפעלה";
             scheduleRestart(pausedUntil - now + 300);
             return;
         }
         destroyRecognizer();
         triggeredThisSession = false;
+        diagCycles++;
         try {
-            // מעדיפים במפורש את זיהוי הדיבור של גוגל (כשהאפליקציה היא העוזר הראשי, ברירת המחדל היא שירות המעטפת שלנו)
-            if (Launch.isGoogleAppInstalled(this)) {
+            // קודם זיהוי הדיבור של גוגל במפורש (כשג'יחרי הוא העוזר הראשי ברירת המחדל היא שירות המעטפת שלנו),
+            // ואם הוא לא נטען – חוזרים לברירת המחדל של המערכת.
+            boolean useGoogle = Launch.isGoogleAppInstalled(this) && errorStreak < 4;
+            if (useGoogle) {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(this,
                     new ComponentName(Launch.GOOGLE_APP_PKG, Launch.GOOGLE_RECOGNIZER));
+                diagEngine = "Google";
             } else if (SpeechRecognizer.isRecognitionAvailable(this)) {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                diagEngine = "ברירת מחדל";
             }
             if (recognizer == null) {
+                diagState = "אין שירות זיהוי דיבור זמין";
                 scheduleRestart(10000);
                 return;
             }
@@ -146,16 +182,19 @@ public class WakeWordService extends Service {
             i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
             i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline);
+            if (preferOffline) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            diagState = "מאזין…";
             recognizer.startListening(i);
         } catch (Exception e) {
+            diagError = "חריגה: " + e.getClass().getSimpleName();
+            errorStreak++;
             scheduleRestart(3000);
         }
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
-        @Override public void onReadyForSpeech(Bundle params) { }
-        @Override public void onBeginningOfSpeech() { errorStreak = 0; }
+        @Override public void onReadyForSpeech(Bundle params) { diagState = "מאזין… (מוכן)"; }
+        @Override public void onBeginningOfSpeech() { errorStreak = 0; diagState = "שומע דיבור…"; }
         @Override public void onRmsChanged(float rmsdB) { }
         @Override public void onBufferReceived(byte[] buffer) { }
         @Override public void onEndOfSpeech() { }
@@ -176,14 +215,8 @@ public class WakeWordService extends Service {
         @Override
         public void onError(int error) {
             if (triggeredThisSession) return;
-            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                Launch.setWakeEnabled(WakeWordService.this, false);
-                stopLoop();
-                stopForeground(true);
-                stopSelf();
-                return;
-            }
-            // 12/13 = שפה/מודל לא זמינים אופליין -> עוברים לזיהוי רגיל (אונליין)
+            diagError = errorName(error);
+            // 9 = אין הרשאה: לא מכבים את השירות בשקט – מציגים את השגיאה ומנסים שוב לאט (ואז מעבר למזהה ברירת המחדל)
             if (error == 12 || error == 13) {
                 preferOffline = false;
             }
@@ -203,10 +236,12 @@ public class WakeWordService extends Service {
     private void checkMatches(Bundle b) {
         if (b == null || triggeredThisSession) return;
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (list == null) return;
+        if (list == null || list.isEmpty()) return;
+        diagHeard = list.get(0);
         for (String s : list) {
             if (containsWakeWord(s)) {
                 triggeredThisSession = true;
+                diagHeard = "✔ " + s;
                 onWakeWord();
                 return;
             }

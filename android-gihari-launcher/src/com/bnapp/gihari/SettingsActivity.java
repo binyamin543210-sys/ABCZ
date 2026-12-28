@@ -24,6 +24,7 @@ public class SettingsActivity extends Activity {
     private static final int REQ_PERMS = 41;
     private Switch wakeSwitch;
     private TextView statusView;
+    private TextView diagView;
     private boolean binding = false;
 
     @Override
@@ -76,6 +77,10 @@ public class SettingsActivity extends Activity {
         statusView = text("", 13, false);
         statusView.setPadding(0, dp(14), 0, 0);
         root.addView(statusView);
+        diagView = text("", 13, false);
+        diagView.setBackgroundColor(Color.parseColor("#e2e8f0"));
+        diagView.setPadding(dp(10), dp(10), dp(10), dp(10));
+        root.addView(diagView);
         setContentView(scroll);
 
         wakeSwitch.setOnCheckedChangeListener((btn, checked) -> {
@@ -88,7 +93,29 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        diagTicker.run();
     }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        wakeSwitch.removeCallbacks(diagTicker);
+    }
+
+    private final Runnable diagTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (diagView != null) {
+                String heard = WakeWordService.diagHeard;
+                diagView.setText("🔍 אבחון חי:\n"
+                    + "מצב: " + (WakeWordService.running ? WakeWordService.diagState : "שירות כבוי") + "\n"
+                    + "מנוע: " + WakeWordService.diagEngine + " | מחזורי האזנה: " + WakeWordService.diagCycles + "\n"
+                    + "מה שמעתי: " + (heard.isEmpty() ? "—" : heard) + "\n"
+                    + "שגיאה אחרונה: " + (WakeWordService.diagError.isEmpty() ? "—" : WakeWordService.diagError));
+            }
+            if (wakeSwitch != null) wakeSwitch.postDelayed(this, 700);
+        }
+    };
 
     private void enableWake() {
         ArrayList<String> need = new ArrayList<>();
