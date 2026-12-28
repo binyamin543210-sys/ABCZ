@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.bnapp.gihari.GihariSessionService"
+    android:recognitionService="com.bnapp.gihari.GihariRecognitionService"
+    android:settingsActivity="com.bnapp.gihari.SettingsActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

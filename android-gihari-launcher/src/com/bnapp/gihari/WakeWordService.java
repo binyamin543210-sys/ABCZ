@@ -1,0 +1,304 @@
+package com.bnapp.gihari;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import java.util.ArrayList;
+import java.util.Locale;
+
+/**
+ * "הלו ג'יחרי": האזנה רציפה ברקע בעזרת זיהוי הדיבור של גוגל (חינם, בלי ספריות).
+ * מזהה את השם "ג'יחרי" בתוצאות החלקיות, מדליק מסך ופותח את BNAPP עם ג'יחרי מאזין.
+ */
+public class WakeWordService extends Service {
+    static final String ACTION_STOP = "com.bnapp.gihari.STOP_WAKE";
+    private static final String CH_LISTEN = "gihari_wake_listen";
+    private static final String CH_CALL = "gihari_wake_call";
+    private static final int NID_LISTEN = 7301;
+    private static final int NID_CALL = 7302;
+    private static final long PAUSE_AFTER_TRIGGER_MS = 45000L;
+
+    static volatile boolean running = false;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SpeechRecognizer recognizer;
+    private boolean loopActive = false;
+    private boolean preferOffline = true;
+    private int errorStreak = 0;
+    private long pausedUntil = 0L;
+    private boolean triggeredThisSession = false;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            Launch.setWakeEnabled(this, false);
+            stopLoop();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Launch.setWakeEnabled(this, false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        createChannels();
+        Notification n = buildListeningNotification();
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NID_LISTEN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(NID_LISTEN, n);
+            }
+        } catch (Exception e) {
+            Launch.setWakeEnabled(this, false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        running = true;
+        if (!loopActive) {
+            loopActive = true;
+            handler.post(this::startListening);
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopLoop();
+        running = false;
+        super.onDestroy();
+    }
+
+    private void stopLoop() {
+        loopActive = false;
+        running = false;
+        handler.removeCallbacksAndMessages(null);
+        destroyRecognizer();
+    }
+
+    private void destroyRecognizer() {
+        try {
+            if (recognizer != null) {
+                recognizer.cancel();
+                recognizer.destroy();
+            }
+        } catch (Exception ignored) {
+        }
+        recognizer = null;
+    }
+
+    private void scheduleRestart(long delayMs) {
+        if (!loopActive) return;
+        handler.removeCallbacks(this::startListening);
+        handler.postDelayed(this::startListening, delayMs);
+    }
+
+    private void startListening() {
+        if (!loopActive) return;
+        long now = System.currentTimeMillis();
+        if (now < pausedUntil) {
+            scheduleRestart(pausedUntil - now + 300);
+            return;
+        }
+        destroyRecognizer();
+        triggeredThisSession = false;
+        try {
+            // מעדיפים במפורש את זיהוי הדיבור של גוגל (כשהאפליקציה היא העוזר הראשי, ברירת המחדל היא שירות המעטפת שלנו)
+            if (Launch.isGoogleAppInstalled(this)) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this,
+                    new ComponentName(Launch.GOOGLE_APP_PKG, Launch.GOOGLE_RECOGNIZER));
+            } else if (SpeechRecognizer.isRecognitionAvailable(this)) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            }
+            if (recognizer == null) {
+                scheduleRestart(10000);
+                return;
+            }
+            recognizer.setRecognitionListener(listener);
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL");
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "he-IL");
+            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+            i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline);
+            recognizer.startListening(i);
+        } catch (Exception e) {
+            scheduleRestart(3000);
+        }
+    }
+
+    private final RecognitionListener listener = new RecognitionListener() {
+        @Override public void onReadyForSpeech(Bundle params) { }
+        @Override public void onBeginningOfSpeech() { errorStreak = 0; }
+        @Override public void onRmsChanged(float rmsdB) { }
+        @Override public void onBufferReceived(byte[] buffer) { }
+        @Override public void onEndOfSpeech() { }
+        @Override public void onEvent(int eventType, Bundle params) { }
+
+        @Override
+        public void onPartialResults(Bundle partialResults) {
+            checkMatches(partialResults);
+        }
+
+        @Override
+        public void onResults(Bundle results) {
+            checkMatches(results);
+            errorStreak = 0;
+            if (!triggeredThisSession) scheduleRestart(200);
+        }
+
+        @Override
+        public void onError(int error) {
+            if (triggeredThisSession) return;
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                Launch.setWakeEnabled(WakeWordService.this, false);
+                stopLoop();
+                stopForeground(true);
+                stopSelf();
+                return;
+            }
+            // 12/13 = שפה/מודל לא זמינים אופליין -> עוברים לזיהוי רגיל (אונליין)
+            if (error == 12 || error == 13) {
+                preferOffline = false;
+            }
+            long delay;
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                delay = 250;
+            } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                delay = 1500;
+            } else {
+                errorStreak++;
+                delay = errorStreak > 6 ? 8000 : (errorStreak > 3 ? 3000 : 800);
+            }
+            scheduleRestart(delay);
+        }
+    };
+
+    private void checkMatches(Bundle b) {
+        if (b == null || triggeredThisSession) return;
+        ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (list == null) return;
+        for (String s : list) {
+            if (containsWakeWord(s)) {
+                triggeredThisSession = true;
+                onWakeWord();
+                return;
+            }
+        }
+    }
+
+    /** התאמה גמישה לשם "ג'יחרי" בכל הכתיבים האפשריים שזיהוי הדיבור מחזיר. */
+    static boolean containsWakeWord(String raw) {
+        if (raw == null) return false;
+        String t = raw.toLowerCase(Locale.ROOT).replaceAll("[\\s'’`׳\"״\\-_.,!?]", "");
+        return t.contains("גיחרי") || t.contains("גיהרי") || t.contains("גחרי")
+            || t.contains("גיחארי") || t.contains("גיהארי") || t.contains("גיחריי")
+            || t.contains("gihari") || t.contains("jihari") || t.contains("giheri");
+    }
+
+    private void onWakeWord() {
+        pausedUntil = System.currentTimeMillis() + PAUSE_AFTER_TRIGGER_MS;
+        destroyRecognizer();
+        wakeScreen();
+        boolean started = false;
+        boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+        if (canOverlay) {
+            started = Launch.openGihari(this);
+        }
+        if (!started) {
+            postFullScreenNotification();
+        }
+        scheduleRestart(PAUSE_AFTER_TRIGGER_MS + 500);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wakeScreen() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                PowerManager.WakeLock wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                    "bnappgihari:wake");
+                wl.acquire(8000L);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void createChannels() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel listen = new NotificationChannel(CH_LISTEN, "האזנה ל\"הלו ג'יחרי\"", NotificationManager.IMPORTANCE_LOW);
+        listen.setShowBadge(false);
+        nm.createNotificationChannel(listen);
+        NotificationChannel call = new NotificationChannel(CH_CALL, "פתיחת ג'יחרי", NotificationManager.IMPORTANCE_HIGH);
+        nm.createNotificationChannel(call);
+    }
+
+    private Notification.Builder builder(String channel) {
+        return Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, channel) : new Notification.Builder(this);
+    }
+
+    private Notification buildListeningNotification() {
+        Intent stop = new Intent(this, WakeWordService.class).setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent openPi = PendingIntent.getActivity(this, 2, new Intent(this, SettingsActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = builder(CH_LISTEN)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("ג'יחרי מאזין")
+            .setContentText("אמור \"הלו ג'יחרי\" כדי להפעיל")
+            .setContentIntent(openPi)
+            .setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "כבה האזנה", stopPi).build());
+        return b.build();
+    }
+
+    private void postFullScreenNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            PendingIntent pi = PendingIntent.getActivity(this, 3, Launch.buildIntent(),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification n = builder(CH_CALL)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("ג'יחרי")
+                .setContentText("לחץ כדי לדבר עם ג'יחרי")
+                .setCategory(Notification.CATEGORY_CALL)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .build();
+            nm.notify(NID_CALL, n);
+        } catch (Exception ignored) {
+        }
+    }
+}
