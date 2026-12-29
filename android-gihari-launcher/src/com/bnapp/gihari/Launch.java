@@ -63,6 +63,15 @@ final class Launch {
         prefs(ctx).edit().putBoolean("wake_enabled", on).apply();
     }
 
+    static float getMult(Context ctx) {
+        return prefs(ctx).getFloat("wake_mult", 1.4f);
+    }
+
+    static void setMult(Context ctx, float v) {
+        float c = Math.max(1.1f, Math.min(2.6f, v));
+        prefs(ctx).edit().putFloat("wake_mult", c).apply();
+    }
+
     static Set<String> getCustomWakePhrases(Context ctx) {
         Set<String> raw = prefs(ctx).getStringSet("custom_wake_phrases", null);
         return raw == null ? new HashSet<>() : new HashSet<>(raw);

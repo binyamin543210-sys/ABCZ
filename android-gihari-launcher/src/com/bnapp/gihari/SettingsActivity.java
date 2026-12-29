@@ -18,14 +18,17 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
+import java.util.Locale;
 
-/** מסך הגדרות: מילת השכמה "הלו ג'יחרי", הגדרה כעוזר ראשי והרשאות. */
+/** מסך הגדרות: אימון קול "הלו ג'יחרי", הפעלת האזנה, עוזר ראשי והרשאות. */
 public class SettingsActivity extends Activity {
     private static final int REQ_PERMS = 41;
     private Switch wakeSwitch;
     private TextView statusView;
     private TextView diagView;
+    private TextView multView;
     private boolean binding = false;
+    private boolean pendingTrain = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,23 +43,41 @@ public class SettingsActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("🎙️ ג'יחרי – הפעלה מהירה", 22, true));
-        root.addView(text("שלוש דרכים לקרוא לג'יחרי גם כשהמסך כבוי:", 14, false));
 
-        root.addView(text("1) \"הלו ג'יחרי\" (האזנה ברקע)", 16, true));
+        root.addView(text("1) \"הלו ג'יחרי\" – מזהה את הקול שלך", 16, true));
+        root.addView(text("המיקרופון נשאר פתוח ברציפות (בלי הבהוב) והאפליקציה משווה למה שהקלטת. עובד לפי הקול והמבטא שלך – כולל הסלנג התימני. שלב ראשון: אימון של 5 הקלטות.", 12, false));
+        root.addView(button("🎓 אמן על הקול שלי (5 פעמים \"הלו ג'יחרי\")", v -> startTraining()));
         wakeSwitch = new Switch(this);
         wakeSwitch.setText("הפעל האזנה ל\"הלו ג'יחרי\"");
         wakeSwitch.setTextSize(15);
         wakeSwitch.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.addView(wakeSwitch);
-        root.addView(text("מציגה התראה קבועה וצורכת מעט סוללה. אחרי הפעלה מחדש של הטלפון צריך להפעיל פעם אחת מחדש.", 12, false));
-        root.addView(button("אפשר \"הצגה מעל אפליקציות\" (נדרש לפתיחה אוטומטית כשהמסך כבוי)", v -> {
+
+        multView = text("", 13, false);
+        root.addView(multView);
+        LinearLayout sens = new LinearLayout(this);
+        sens.setOrientation(LinearLayout.HORIZONTAL);
+        sens.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        Button more = button("➕ רגישות (תופס יותר)", v -> { Launch.setMult(this, Launch.getMult(this) + 0.1f); refresh(); });
+        Button less = button("➖ רגישות (פחות הפעלות שווא)", v -> { Launch.setMult(this, Launch.getMult(this) - 0.1f); refresh(); });
+        sens.addView(more, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        sens.addView(less, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(sens);
+        root.addView(button("🗑️ מחק אימון קול", v -> {
+            stopService(new Intent(this, WakeWordService.class));
+            WakeWordService.templatesFile(this).delete();
+            Launch.setWakeEnabled(this, false);
+            toast("האימון נמחק");
+            refresh();
+        }));
+        root.addView(button("אפשר \"הצגה מעל אפליקציות\" (פתיחה אוטומטית כשהמסך כבוי)", v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             } catch (Exception e) {
                 toast("לא ניתן לפתוח את ההגדרה");
             }
         }));
-        root.addView(button("פטור מחיסכון בסוללה (מונע מהמערכת לכבות את ההאזנה)", v -> {
+        root.addView(button("פטור מחיסכון בסוללה (מונע כיבוי ההאזנה)", v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception e) {
@@ -65,11 +86,10 @@ public class SettingsActivity extends Activity {
         }));
 
         root.addView(text("2) לחיצה מיוחדת (0% סוללה)", 16, true));
-        root.addView(text("הגדר את ג'יחרי כעוזר דיגיטלי ראשי: אז לחיצה ארוכה על כפתור הצד/הבית פותחת את ג'יחרי.", 12, false));
+        root.addView(text("הגדר את ג'יחרי כעוזר דיגיטלי ראשי: לחיצה ארוכה על כפתור הצד/הבית פותחת את ג'יחרי.", 12, false));
         root.addView(button("הגדר את ג'יחרי כעוזר דיגיטלי", v -> openAssistantSettings()));
 
         root.addView(text("3) אייקון \"ג'יחרי\"", 16, true));
-        root.addView(text("האייקון \"ג'יחרי\" במגירת האפליקציות פותח את BNAPP עם ג'יחרי מאזין. מתאים ל\"היי גוגל, פתח ג'יחרי\" ולכפתור צד (לחיצה כפולה → פתח אפליקציה).", 12, false));
         root.addView(button("🔔 בדיקה: פתח עכשיו את ג'יחרי", v -> {
             if (!Launch.openGihari(this)) toast("BNAPP לא נמצאה");
         }));
@@ -81,15 +101,6 @@ public class SettingsActivity extends Activity {
         diagView.setBackgroundColor(Color.parseColor("#e2e8f0"));
         diagView.setPadding(dp(10), dp(10), dp(10), dp(10));
         root.addView(diagView);
-        root.addView(button("➕ למד את מה ששמע עכשיו כמילת השכמה", v -> {
-            String heard = WakeWordService.diagHeard.replace("✔", "").trim();
-            if (heard.length() < 3) {
-                toast("אמור קודם \"הלו ג'יחרי\" כדי שאשמע ואלמד");
-                return;
-            }
-            Launch.addCustomWakePhrase(this, heard);
-            toast("נלמד! מעכשיו גם \"" + heard + "\" יפעיל את ג'יחרי ✅");
-        }));
         setContentView(scroll);
 
         wakeSwitch.setOnCheckedChangeListener((btn, checked) -> {
@@ -108,25 +119,36 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        wakeSwitch.removeCallbacks(diagTicker);
+        if (wakeSwitch != null) wakeSwitch.removeCallbacks(diagTicker);
     }
 
     private final Runnable diagTicker = new Runnable() {
         @Override
         public void run() {
             if (diagView != null) {
-                String heard = WakeWordService.diagHeard;
-                diagView.setText("🔍 אבחון חי:\n"
-                    + "מצב: " + (WakeWordService.running ? WakeWordService.diagState : "שירות כבוי") + "\n"
-                    + "מנוע: " + WakeWordService.diagEngine + " | מחזורי האזנה: " + WakeWordService.diagCycles + "\n"
-                    + "מה שמעתי: " + (heard.isEmpty() ? "—" : heard) + "\n"
-                    + "שגיאה אחרונה: " + (WakeWordService.diagError.isEmpty() ? "—" : WakeWordService.diagError));
+                StringBuilder sb = new StringBuilder("🔍 אבחון חי:\n");
+                sb.append("מצב: ").append(WakeWordService.running ? WakeWordService.diagState : "השירות כבוי").append("\n");
+                if (WakeWordService.trainMode) {
+                    sb.append("אימון: ").append(WakeWordService.trainCount).append("/").append(WakeWordService.TRAIN_SAMPLES).append("\n");
+                }
+                sb.append(String.format(Locale.US, "עוצמת קול: %.0f dB | רעש רקע: %.0f dB\n", WakeWordService.diagLevelDb, WakeWordService.diagNoiseDb));
+                sb.append("משפטים שנקלטו: ").append(WakeWordService.diagUtterances).append("\n");
+                sb.append("אחרון: ").append(WakeWordService.diagLast.isEmpty() ? "—" : WakeWordService.diagLast).append("\n");
+                sb.append("ציונים אחרונים (1.0 = בדיוק כמו האימון; צריך ≤ ")
+                    .append(String.format(Locale.US, "%.1f", Launch.getMult(SettingsActivity.this))).append("): ")
+                    .append(WakeWordService.diagScores.isEmpty() ? "—" : WakeWordService.diagScores).append("\n");
+                sb.append("שגיאה: ").append(WakeWordService.diagError.isEmpty() ? "—" : WakeWordService.diagError);
+                diagView.setText(sb.toString());
             }
-            if (wakeSwitch != null) wakeSwitch.postDelayed(this, 700);
+            if (wakeSwitch != null) wakeSwitch.postDelayed(this, 500);
         }
     };
 
-    private void enableWake() {
+    private int templateCount() {
+        return WakeEngine.loadTemplates(WakeWordService.templatesFile(this)).size();
+    }
+
+    private boolean ensurePermissions(boolean train) {
         ArrayList<String> need = new ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.RECORD_AUDIO);
@@ -135,20 +157,39 @@ public class SettingsActivity extends Activity {
             need.add("android.permission.POST_NOTIFICATIONS");
         }
         if (!need.isEmpty()) {
+            pendingTrain = train;
             requestPermissions(need.toArray(new String[0]), REQ_PERMS);
-            return;
+            return false;
         }
-        startWake();
+        return true;
     }
 
-    private void startWake() {
+    private void startTraining() {
+        if (!ensurePermissions(true)) return;
+        launchService(true);
+        toast("אמור \"הלו ג'יחרי\" 5 פעמים בקול רגיל (צפצוף = התקבל)");
+    }
+
+    private void enableWake() {
+        if (templateCount() < 3) {
+            toast("קודם צריך אימון קול: לחץ \"אמן על הקול שלי\"");
+            binding = true;
+            wakeSwitch.setChecked(false);
+            binding = false;
+            return;
+        }
+        if (!ensurePermissions(false)) return;
         Launch.setWakeEnabled(this, true);
+        launchService(false);
+    }
+
+    private void launchService(boolean train) {
         Intent i = new Intent(this, WakeWordService.class);
+        i.putExtra(WakeWordService.EXTRA_TRAIN, train);
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
         } catch (Exception e) {
             toast("לא ניתן להפעיל האזנה: " + e.getMessage());
-            Launch.setWakeEnabled(this, false);
         }
         wakeSwitch.postDelayed(this::refresh, 600);
     }
@@ -165,7 +206,7 @@ public class SettingsActivity extends Activity {
         if (requestCode != REQ_PERMS) return;
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (micOk) {
-            startWake();
+            if (pendingTrain) startTraining(); else enableWake();
         } else {
             toast("נדרשת הרשאת מיקרופון");
             refresh();
@@ -200,13 +241,16 @@ public class SettingsActivity extends Activity {
 
     private void refresh() {
         binding = true;
-        wakeSwitch.setChecked(Launch.wakeEnabled(this) && WakeWordService.running);
+        wakeSwitch.setChecked(WakeWordService.running && !WakeWordService.trainMode);
         binding = false;
+        multView.setText(String.format(Locale.US, "רגישות נוכחית: סף %.1f (1.1 = מחמיר מאוד, 2.0 = מתירני מאוד)", Launch.getMult(this)));
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         boolean overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+        int tc = templateCount();
         StringBuilder sb = new StringBuilder();
         sb.append("מצב נוכחי:\n");
-        sb.append(WakeWordService.running ? "✅ האזנה ל\"הלו ג'יחרי\": פעילה\n" : "⚪ האזנה ל\"הלו ג'יחרי\": כבויה\n");
+        sb.append(tc >= 3 ? "✅ אימון קול: " + tc + " הקלטות\n" : "⚠️ אימון קול: טרם בוצע\n");
+        sb.append(WakeWordService.running && !WakeWordService.trainMode ? "✅ האזנה ל\"הלו ג'יחרי\": פעילה\n" : "⚪ האזנה ל\"הלו ג'יחרי\": כבויה\n");
         sb.append(isDefaultAssistant() ? "✅ עוזר דיגיטלי ראשי: ג'יחרי\n" : "⚪ עוזר דיגיטלי ראשי: לא מוגדר\n");
         sb.append(overlay ? "✅ הצגה מעל אפליקציות: מאושר\n" : "⚠️ הצגה מעל אפליקציות: חסר (פתיחה כשהמסך כבוי תיעשה דרך התראה)\n");
         sb.append(mic ? "✅ מיקרופון: מאושר\n" : "⚪ מיקרופון: טרם אושר\n");
